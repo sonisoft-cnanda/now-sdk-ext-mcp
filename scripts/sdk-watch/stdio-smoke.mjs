@@ -45,7 +45,10 @@ require('node:module').registerHooks({
     // Before resolving: an attempted posthog import counts even if it would fail.
     if (/^posthog-(?:node|js)(?:$|\\/)/.test(specifier)) process.stderr.write('TELEMETRY_CLIENT ' + specifier + '\\n');
     const result = nextResolve(specifier, context);
-    if (CREATORS.test(result.url ?? '')) {
+    // The path alone: a ?query or #fragment on the URL must not hide a creator.
+    const url = result.url ?? '';
+    const resolvedPath = url.startsWith('file:') ? new URL(url).pathname : url;
+    if (CREATORS.test(resolvedPath)) {
       process.stderr.write('TELEMETRY_CLIENT ' + result.url + '\\n');
     } else if (!/^posthog-/.test(specifier) && /posthog|telemetry/i.test(specifier)) {
       process.stderr.write('TELEMETRY_MODULE ' + specifier + '\\n');
