@@ -94,6 +94,9 @@ Host prerequisites:
   `NO_TELEMETRY=1` disables it; the MCP stdio smoke asserts that. From 4.14 the credential path
   loads `sdk-build-core`, whose barrel pulls in the telemetry class definitions; those are inert
   (no client, no network), and the smoke reports their count rather than failing on them.
+  The smoke's `CREATORS` pattern names those creator modules explicitly, so **re-derive it on
+  every SDK bump**: `grep -rl 'TelemetryFactory.create' node_modules/@servicenow/*/dist` and add
+  any new module to `CREATORS` in `scripts/sdk-watch/stdio-smoke.mjs` before trusting a pass.
 
 ---
 
