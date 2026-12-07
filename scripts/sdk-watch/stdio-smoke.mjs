@@ -12,7 +12,11 @@
 //   - stdout carries only JSON-RPC. A stray line (e.g. the SDK logger's "[now-sdk] Access
 //     Token has expired, refreshing token", which it writes to stdout by default) corrupts
 //     the client's stream.
-//   - no telemetry module loads (SDK 4.12+ ships posthog-node under sdk-build-core).
+//   - nothing that can send telemetry loads: no posthog package, and none of the SDK modules
+//     that construct a telemetry client (TelemetryFactory.create callers). SDK 4.12+ ships
+//     posthog-node under sdk-build-core, and from 4.14 the credential path loads
+//     sdk-build-core, whose barrel pulls in its telemetry *class definitions*; those are
+//     inert (no client, no network) and are reported, not failed.
 // Needs `npm run build`. Runs only reads and gs.info() scripts; never production.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,10 +36,21 @@ const work = mkdtempSync(join(tmpdir(), 'mcp-smoke-'));
 const hook = join(work, 'telemetry-hook.cjs');
 // module.registerHooks resolves both require() and import(), so it also sees the SDK's
 // `await import('posthog-node')`, which a Module._load patch (CommonJS only) would miss.
-writeFileSync(hook, `require('node:module').registerHooks({
+// TELEMETRY_CLIENT: a posthog package, or a module that calls TelemetryFactory.create
+// (sdk-cli's command telemetry, sdk-api's orchestrator/project/project-factory, sdk's
+// lsp and web entry points). TELEMETRY_MODULE: any other telemetry-named module.
+writeFileSync(hook, `const CREATORS = /@servicenow[\\/\\\\](?:sdk-cli[\\/\\\\]dist[\\/\\\\]telemetry[\\/\\\\]|sdk-api[\\/\\\\]dist[\\/\\\\](?:orchestrator|project)|sdk[\\/\\\\]dist[\\/\\\\](?:lsp|web)[\\/\\\\])/;
+require('node:module').registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (/posthog|telemetry/i.test(specifier)) process.stderr.write('TELEMETRY_LOAD ' + specifier + '\\n');
-    return nextResolve(specifier, context);
+    // Before resolving: an attempted posthog import counts even if it would fail.
+    if (/^posthog-(?:node|js)(?:$|\\/)/.test(specifier)) process.stderr.write('TELEMETRY_CLIENT ' + specifier + '\\n');
+    const result = nextResolve(specifier, context);
+    if (CREATORS.test(result.url ?? '')) {
+      process.stderr.write('TELEMETRY_CLIENT ' + result.url + '\\n');
+    } else if (!/^posthog-/.test(specifier) && /posthog|telemetry/i.test(specifier)) {
+      process.stderr.write('TELEMETRY_MODULE ' + specifier + '\\n');
+    }
+    return result;
   },
 });\n`);
 
@@ -112,8 +127,11 @@ if (init.result) {
 }
 await new Promise((r) => setTimeout(r, 500));
 record('stdout carries only JSON-RPC', nonJson.length === 0, nonJson.length ? `non-JSON lines: ${JSON.stringify(nonJson.slice(0, 3))}` : 'clean');
-const telemetry = stderr.split('\n').filter((l) => l.startsWith('TELEMETRY_LOAD'));
-record('no telemetry module loaded', telemetry.length === 0, telemetry.length ? telemetry.slice(0, 3).join('; ') : 'none');
+const telemetryClients = stderr.split('\n').filter((l) => l.startsWith('TELEMETRY_CLIENT'));
+const telemetryModules = stderr.split('\n').filter((l) => l.startsWith('TELEMETRY_MODULE'));
+record('nothing that can send telemetry loaded', telemetryClients.length === 0, telemetryClients.length
+    ? telemetryClients.slice(0, 3).join('; ')
+    : `none (${telemetryModules.length} inert telemetry class module(s) loaded)`);
 
 if (exited === null) server.kill();
 rmSync(work, { recursive: true, force: true });

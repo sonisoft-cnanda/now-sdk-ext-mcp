@@ -93,9 +93,14 @@ Every tool that interacts with a ServiceNow instance should include an optional 
 ## Credential Storage
 
 An MCP server is always launched as a non-interactive child process, which cannot
-unlock the OS keyring that `now-sdk` stores credentials in — and the failure is
-silent, because `KeyChain.getPassword()` swallows the error and returns `null`.
-Every tool call then reports "no credentials" regardless of what is stored.
+unlock the OS keyring that `now-sdk` keeps credentials behind. Up to SDK 4.13 the
+failure is silent — `KeyChain.getPassword()` swallows the error and returns `null`,
+so every tool call reports "no credentials" regardless of what is stored. From SDK
+4.14 the credentials live in `~/.now-sdk/credentials.enc` with the key in the
+keyring, and tool calls fail with `NEX_AUTH_STORE_UNAVAILABLE` (the credentials are
+intact; never run `now-sdk auth --delete all` to "fix" it). Import them once from a
+desktop session with `sn-credstore import --from now-sdk` (or `--from keyring` for
+now-sdk 4.13 and older).
 
 `src/common/credstore-boot.ts` is imported first by `src/index.ts`. It does
 nothing unless `SN_CRED_STORE_ENABLE=1` is set in the server's `env` block, in
