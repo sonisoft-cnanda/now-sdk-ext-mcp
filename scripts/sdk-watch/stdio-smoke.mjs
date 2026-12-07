@@ -39,7 +39,7 @@ const hook = join(work, 'telemetry-hook.cjs');
 // TELEMETRY_CLIENT: a posthog package, or a module that calls TelemetryFactory.create
 // (sdk-cli's command telemetry, sdk-api's orchestrator/project/project-factory, sdk's
 // lsp and web entry points). TELEMETRY_MODULE: any other telemetry-named module.
-writeFileSync(hook, `const CREATORS = /@servicenow[\\/\\\\](?:sdk-cli[\\/\\\\]dist[\\/\\\\]telemetry[\\/\\\\]|sdk-api[\\/\\\\]dist[\\/\\\\](?:orchestrator|project)|sdk[\\/\\\\]dist[\\/\\\\](?:lsp|web)[\\/\\\\])/;
+writeFileSync(hook, `const CREATORS = /@servicenow[\\/\\\\](?:sdk-cli[\\/\\\\]dist[\\/\\\\]telemetry[\\/\\\\]index|sdk-api[\\/\\\\]dist[\\/\\\\](?:orchestrator|project|project-factory[\\/\\\\]index)|sdk[\\/\\\\]dist[\\/\\\\](?:lsp|web)[\\/\\\\]index)\\.js$/;
 require('node:module').registerHooks({
   resolve(specifier, context, nextResolve) {
     // Before resolving: an attempted posthog import counts even if it would fail.

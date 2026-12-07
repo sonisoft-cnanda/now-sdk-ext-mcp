@@ -97,8 +97,8 @@ unlock the OS keyring that `now-sdk` keeps credentials behind. Up to SDK 4.13 th
 failure is silent — `KeyChain.getPassword()` swallows the error and returns `null`,
 so every tool call reports "no credentials" regardless of what is stored. From SDK
 4.14 the credentials live in `~/.now-sdk/credentials.enc` with the key in the
-keyring, and tool calls fail with `NEX_AUTH_STORE_UNAVAILABLE` (the credentials are
-intact; never run `now-sdk auth --delete all` to "fix" it). Import them once from a
+keyring, and tool calls fail with `NEX_AUTH_STORE_UNAVAILABLE` (the lookup leaves the
+credentials unchanged; never run `now-sdk auth --delete all` to "fix" it). Import them once from a
 desktop session with `sn-credstore import --from now-sdk` (or `--from keyring` for
 now-sdk 4.13 and older).
 
