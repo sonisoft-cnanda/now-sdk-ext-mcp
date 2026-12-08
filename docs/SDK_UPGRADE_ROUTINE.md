@@ -89,7 +89,14 @@ Host prerequisites:
   one PDI). Script output (`Script completed in scope global`, `rhino.global`) looks identical
   for Global and for those apps, so the live checks assert the sys_id actually sent (`global`).
 - **Telemetry.** SDK 4.12+ ships `posthog-node` under `sdk-build-core`. Nothing in our runtime
-  loads it, and `NO_TELEMETRY=1` disables it; the MCP stdio smoke asserts it stays unloaded.
+  loads it or any module that constructs a telemetry client (`TelemetryFactory.create` callers:
+  sdk-cli's command telemetry, sdk-api's orchestrator/project, sdk's lsp/web), and
+  `NO_TELEMETRY=1` disables it; the MCP stdio smoke asserts that. From 4.14 the credential path
+  loads `sdk-build-core`, whose barrel pulls in the telemetry class definitions; those are inert
+  (no client, no network), and the smoke reports their count rather than failing on them.
+  The smoke's `CREATORS` pattern names those creator modules explicitly, so **re-derive it on
+  every SDK bump**: `grep -rl 'TelemetryFactory.create' node_modules/@servicenow/*/dist` and add
+  any new module to `CREATORS` in `scripts/sdk-watch/stdio-smoke.mjs` before trusting a pass.
 
 ---
 

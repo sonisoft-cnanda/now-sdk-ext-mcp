@@ -44,12 +44,12 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",
-    "@servicenow/sdk": "4.9.2",
-    "@servicenow/sdk-cli": "4.9.2",
+    "@servicenow/sdk": "4.14.4",
+    "@servicenow/sdk-cli": "4.14.4",
     "@servicenow/sdk-cli-core": "3.0.3",
-    "@servicenow/sdk-core": "4.9.2",
-    "@sonisoft/now-sdk-ext-core": "^6.18.7",
-    "@sonisoft/sn-credstore": "1.4.0",
+    "@servicenow/sdk-core": "4.14.4",
+    "@sonisoft/now-sdk-ext-core": "^6.19.0",
+    "@sonisoft/sn-credstore": "1.6.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
