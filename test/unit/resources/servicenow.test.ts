@@ -13,10 +13,11 @@ jest.unstable_mockModule('@sonisoft/sn-credstore', () => ({
 jest.unstable_mockModule('../../../src/common/connection.js', () => ({
   withConnectionRetry: jest.fn(),
 }))
+const mockSchemaRead = jest.fn<(table: string, options?: object) => Promise<unknown>>()
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   ScopeManager: jest.fn().mockImplementation(() => ({ getCurrentApplication: jest.fn() })),
   UpdateSetManager: jest.fn().mockImplementation(() => ({ getCurrentUpdateSet: jest.fn() })),
-  SchemaDiscovery: jest.fn().mockImplementation(() => ({ discoverTableSchema: jest.fn() })),
+  EffectiveSchema: jest.fn().mockImplementation(() => ({ read: mockSchemaRead })),
 }))
 
 const { withConnectionRetry } = await import('../../../src/common/connection.js')
@@ -255,6 +256,24 @@ describe('servicenow:// resources', () => {
       await client.readResource({ uri: 'servicenow://prod/schema/incident' })
 
       expect(mockRetry.mock.calls[0][0]).toBe('prod')
+    })
+
+    it('reads the columns a record has, inherited ones included, without choice values', async () => {
+      // The resource is attached as context, so it stays cheap; and it must not stop at the table's own columns.
+      mockSchemaRead.mockResolvedValue({
+        ancestors: [{ label: 'Task', name: 'task', sysId: 'b'.repeat(32) }],
+        columns: [{ active: true, definedOn: 'task', inherited: true, label: 'State', mandatory: false, maxLength: 40, name: 'state', readOnly: false, system: false, type: 'integer' }],
+        counts: { byTable: [], mandatory: 0, reference: 0, system: 0, total: 1, withChoices: 0 },
+        status: 'complete', table: { label: 'Incident', name: 'incident', sysId: 'a'.repeat(32) }, warnings: [],
+      })
+      mockRetry.mockImplementation(async (_alias: unknown, operation: (instance: object) => Promise<unknown>) => operation({}))
+      const { client } = await connect()
+
+      const result = await client.readResource({ uri: 'servicenow://prod/schema/incident' })
+
+      expect(mockSchemaRead).toHaveBeenCalledWith('incident', { inlineChoices: 0 })
+      const document = JSON.parse((result.contents[0] as { text: string }).text)
+      expect(document).toMatchObject({ table: 'incident', superClass: 'task', fields: [{ name: 'state', internalType: 'integer', definedOn: 'task', inherited: true }] })
     })
   })
 })

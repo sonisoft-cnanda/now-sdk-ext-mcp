@@ -994,13 +994,11 @@ The table has been added to the search group. Code searches using this group wil
 
 ## discover_table_schema
 
-Discover the full schema of a ServiceNow table including all fields, types, references, and optionally choice values, relationships, UI policies, and business rules. Returns the table name, label, parent class, and for each field: name, label, type, max length, mandatory, read-only, reference table, and default value.
+List every column a record of a table has: the ones the table defines and the ones it inherits from the tables it extends, each with the table that defines it. An incident lists its own columns and `number`, `state`, `priority` and `short_description` from `task`. Dictionary overrides on a child table are applied.
 
-Key use cases:
-- Understand table structure before querying or scripting
-- Discover reference fields and their target tables
-- Find choice values for dropdown fields
-- Review UI policies and business rules defined on a table
+Returns the table name, label and parent table, then one line per column: name, label, type, reference target, mandatory, read-only, default, short choice lists and the defining table. For rules, policies, access controls and the form as well, call `describe_table`, which includes these columns.
+
+The optional sections (choice values, relationships, UI policies, business rules) cover the named table only.
 
 ### Parameters
 
@@ -1008,6 +1006,7 @@ Key use cases:
 |-----------|------|----------|---------|-------------|
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `table` | string | **Yes** | — | Table name to discover (e.g., `"incident"`, `"sys_user"`, `"cmdb_ci"`). |
+| `own_only` | boolean | No | `false` | Only the columns the table itself defines |
 | `include_choices` | boolean | No | `false` | Include choice values for fields (queries `sys_choice`). |
 | `include_relationships` | boolean | No | `false` | Include relationship information extracted from reference fields. |
 | `include_ui_policies` | boolean | No | `false` | Include UI policies defined on the table. |
@@ -1030,37 +1029,23 @@ Key use cases:
 ### Example Output
 
 ```
-=== Table Schema: incident ===
+=== Table Schema ===
+Table: incident
 Label: Incident
-Parent: task
+Parent Class: task
+Fields: 88 (22 defined on incident, 66 inherited from task)
 
---- Fields (5) ---
+=== Fields ===
+  caller_id  [Caller]  reference  -> sys_user · default (computed)
+  category  [Category]  string(40)  default inquiry · choices: 13, use explain_field
+  close_code  [Resolution code]  string(40)  choices: 11, use explain_field
+  assignment_group  [Assignment group]  reference  -> sys_user_group · from task
+  number  [Number]  string(40)  default (computed) · from task
+  short_description  [Short description]  string(160)  suggestions (any text allowed): 10, use explain_field · from task
+  state  [State]  integer  default 1 · choices: 1 New, 2 In Progress, 3 On Hold, 6 Resolved, 7 Closed, 8 Canceled · from task
+  ...
 
-1. cause (Cause)
-   Type: string | Max Length: 4000
-   Mandatory: false | Read-only: false
-   Default: —
-
-2. caller_id (Caller)
-   Type: reference | Max Length: 32
-   Mandatory: false | Read-only: false
-   Reference: sys_user
-
-...
-
---- Choice Values ---
-
-state:
-  1 = New
-  2 = In Progress
-  3 = On Hold
-  6 = Resolved
-  7 = Closed
-
---- Relationships ---
-
-caller_id -> sys_user (reference)
-assignment_group -> sys_user_group (reference)
+=== 88 field(s) discovered ===
 ```
 
 ---

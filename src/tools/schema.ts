@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
+import { EffectiveSchema, SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
+import { fieldLine, toSchemaDocument } from "../common/effective-schema.js";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 
@@ -18,16 +19,16 @@ export function registerDiscoverTableSchemaTool(server: McpServer): void {
       annotations: annotationsFor("discover_table_schema"),
       title: "Discover Table Schema",
       description:
-        "Discover the full schema of a ServiceNow table including all fields, types, " +
-        "references, and optionally choice values, relationships, UI policies, and " +
-        "business rules.\n\n" +
-        "Returns the table name, label, parent class, and for each field: name, label, " +
-        "type, maxLength, mandatory, readOnly, referenceTable, and defaultValue.\n\n" +
-        "Key use cases:\n" +
-        "- Understand the structure of a table before querying or scripting against it\n" +
-        "- Discover reference fields to understand table relationships\n" +
-        "- Find choice values for dropdown fields\n" +
-        "- Review UI policies and business rules that affect the table",
+        "List every column (field) a record of a table has: the ones the table defines AND the ones it " +
+        "inherits from the tables it extends, each with the table that defines it. An incident lists its own " +
+        "columns and number, state, priority and short_description from task.\n\n" +
+        "Returns the table name, label and parent table, and one line per column: name, label, type, the " +
+        "table a reference points to, mandatory, read-only, default, short choice lists (value and label), and " +
+        "the defining table when it is not this one. Dictionary overrides on a child table are applied.\n\n" +
+        "For everything else configured on the table as well (rules, policies, access controls, the form) " +
+        "call describe_table instead: it includes these columns.\n\n" +
+        "The optional sections cover the named table only and add: choice values of every choice column, " +
+        "reference relationships, UI policies and business rules (names only).",
       inputSchema: {
         instance: z
           .string()
@@ -42,6 +43,13 @@ export function registerDiscoverTableSchemaTool(server: McpServer): void {
           .describe(
             "The ServiceNow table name to discover (e.g., " +
               '"incident", "sys_user", "cmdb_ci").'
+          ),
+        own_only: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            "Only the columns the table itself defines, leaving out the inherited ones. Default false."
           ),
         include_choices: z
           .boolean()
@@ -77,6 +85,7 @@ export function registerDiscoverTableSchemaTool(server: McpServer): void {
     async ({
       instance,
       table,
+      own_only,
       include_choices,
       include_relationships,
       include_ui_policies,
@@ -86,13 +95,18 @@ export function registerDiscoverTableSchemaTool(server: McpServer): void {
         const schema = await withConnectionRetry(
           instance,
           async (snInstance) => {
-            const discovery = new SchemaDiscovery(snInstance);
-            return await discovery.discoverTableSchema(table, {
+            // The columns a record has: its own and the inherited ones. The older reader returned only the
+            // table's own, which for incident left out state, priority and number.
+            const document = toSchemaDocument(await new EffectiveSchema(snInstance).read(table, { ownOnly: own_only }));
+            const extras = include_choices || include_relationships || include_ui_policies || include_business_rules;
+            // The optional sections still come from the older reader, for the table itself.
+            const extra = extras ? await new SchemaDiscovery(snInstance).discoverTableSchema(table, {
               includeChoiceTables: include_choices,
               includeRelationships: include_relationships,
               includeUIPolicies: include_ui_policies,
               includeBusinessRules: include_business_rules,
-            });
+            }) : undefined;
+            return { ...document, choiceTables: extra?.choiceTables, relationships: extra?.relationships, uiPolicies: extra?.uiPolicies, businessRules: extra?.businessRules };
           }
         );
 
@@ -104,26 +118,16 @@ export function registerDiscoverTableSchemaTool(server: McpServer): void {
         if (schema.superClass) {
           lines.push(`Parent Class: ${schema.superClass}`);
         }
-        lines.push(`Fields: ${schema.fields.length}`);
+        const owners = [...new Set(schema.fields.map(field => field.definedOn))];
+        const split = owners.map(owner => `${schema.fields.filter(field => field.definedOn === owner).length} ${owner === schema.table ? `defined on ${owner}` : `inherited from ${owner}`}`);
+        lines.push(`Fields: ${schema.fields.length}${split.length ? ` (${split.join(", ")})` : ""}`);
         lines.push("");
 
-        // Fields
+        // One line per column: name [label] type, then what matters about it.
         lines.push("=== Fields ===");
-        for (const field of schema.fields) {
-          lines.push("");
-          lines.push(`  ${field.name}`);
-          lines.push(`    Label: ${field.label}`);
-          lines.push(`    Type: ${field.internalType}`);
-          lines.push(`    Max Length: ${field.maxLength}`);
-          lines.push(`    Mandatory: ${field.mandatory}`);
-          lines.push(`    Read Only: ${field.readOnly}`);
-          if (field.referenceTable) {
-            lines.push(`    Reference Table: ${field.referenceTable}`);
-          }
-          if (field.defaultValue) {
-            lines.push(`    Default Value: ${field.defaultValue}`);
-          }
-        }
+        for (const field of schema.fields) lines.push(fieldLine(field, schema.table));
+        // A read that was cut short or failed: the list above is then not the whole story.
+        for (const warning of schema.warnings) lines.push("", `INCOMPLETE: ${warning.message}`);
 
         // Choice tables
         if (schema.choiceTables && schema.choiceTables.length > 0) {
@@ -210,10 +214,12 @@ export function registerExplainFieldTool(server: McpServer): void {
       annotations: annotationsFor("explain_field"),
       title: "Explain Field",
       description:
-        "Get detailed explanation of a specific field on a ServiceNow table, " +
-        "including type, constraints, help text, and available choice values.\n\n" +
-        "Use this to understand what a field does, what values it accepts, " +
-        "and how it is configured before reading or writing data.",
+        "One column of a table in full: label, type, length, mandatory, read-only, default, the table a " +
+        "reference points to, the table that defines the column, and its choice values in list order.\n\n" +
+        "Works for a column the table inherits: state on incident is defined on task, and asking for " +
+        "incident.state returns it with the choice list incident has of its own. Dictionary overrides on " +
+        "the table are applied. Choices are the active ones in English.\n\n" +
+        "Use this to learn what values a field accepts before reading or writing data.",
       inputSchema: {
         instance: z
           .string()
@@ -239,24 +245,52 @@ export function registerExplainFieldTool(server: McpServer): void {
     },
     async ({ instance, table, field }) => {
       try {
-        const explanation = await withConnectionRetry(
+        const found = await withConnectionRetry(
           instance,
           async (snInstance) => {
-            const discovery = new SchemaDiscovery(snInstance);
-            return await discovery.explainField(table, field);
+            // Resolved over the whole chain: an inherited column is found, with the choice list and the
+            // overrides that apply on this table. The older reader looked at the named table only.
+            const effective = await new EffectiveSchema(snInstance).read(table, { inlineChoices: 5000 });
+            const column = effective.columns.find(candidate => candidate.name === field);
+            if (!column) return { names: effective.columns.map(candidate => candidate.name) };
+            // Comments are on the dictionary entry of the defining table; the older reader still fetches them.
+            const entry = await new SchemaDiscovery(snInstance).explainField(column.definedOn, field).catch(() => undefined);
+            return { column, comments: entry?.comments, help: entry?.help };
           }
         );
+        if (!found.column) {
+          const wanted = field.toLowerCase();
+          const close = found.names.filter(name => name.includes(wanted) || wanted.includes(name)).slice(0, 5);
+          return {
+            content: [{
+              type: "text" as const,
+              text: `Table ${table} has no column "${field}", on itself or on the tables it extends.` +
+                `${close.length ? ` Similar: ${close.join(", ")}.` : ""} List its columns with discover_table_schema {table: "${table}"}.`,
+            }],
+            isError: true,
+          };
+        }
+
+        const column = found.column;
+        const explanation = {
+          field: column.name, table, label: column.label, type: column.type, maxLength: column.maxLength ?? 0,
+          mandatory: column.mandatory, readOnly: column.readOnly, referenceTable: column.reference,
+          comments: found.comments, help: found.help, choices: column.choices?.values ?? [],
+        };
 
         const lines: string[] = [];
 
         lines.push("=== Field Explanation ===");
         lines.push(`Field: ${explanation.field}`);
         lines.push(`Table: ${explanation.table}`);
+        if (column.definedOn !== table) lines.push(`Defined On: ${column.definedOn} (inherited)`);
         lines.push(`Label: ${explanation.label}`);
         lines.push(`Type: ${explanation.type}`);
         lines.push(`Max Length: ${explanation.maxLength}`);
         lines.push(`Mandatory: ${explanation.mandatory}`);
         lines.push(`Read Only: ${explanation.readOnly}`);
+        if (column.default) lines.push(`Default: ${column.default.dynamic ? "(computed when the record is created)" : column.default.value}`);
+        if (column.overriddenOn) lines.push(`Overridden On: ${column.overriddenOn}`);
 
         if (explanation.comments) {
           lines.push(`Comments: ${explanation.comments}`);
@@ -267,6 +301,9 @@ export function registerExplainFieldTool(server: McpServer): void {
         if (explanation.referenceTable) {
           lines.push(`Reference Table: ${explanation.referenceTable}`);
         }
+        if (column.choices?.kind === "suggestion") lines.push("The values below are suggestions: the field accepts any text.");
+        if (column.choices?.dependsOn) lines.push(`Which values are offered depends on ${column.choices.dependsOn}.`);
+        if (column.choices && column.choices.table !== column.definedOn) lines.push(`Choice list: ${column.choices.table}'s own.`);
 
         if (explanation.choices && explanation.choices.length > 0) {
           lines.push("");

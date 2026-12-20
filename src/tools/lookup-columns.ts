@@ -55,10 +55,13 @@ export function registerLookupColumnsTool(server: McpServer): void {
       annotations: annotationsFor("lookup_columns"),
       title: "Lookup Table Columns",
       description:
-        "List or search columns (fields) on a ServiceNow table. Queries the sys_dictionary " +
+        "List or search the columns (fields) a ServiceNow table DEFINES ITSELF. Queries the sys_dictionary " +
         "table to find column names, types, and metadata for a given table.\n\n" +
+        "Columns inherited from a parent table are NOT returned: incident inherits number, state, priority " +
+        "and short_description from task, and a search on incident does not find them. For every column a " +
+        "record has, call discover_table_schema or describe_table; for one inherited column, explain_field.\n\n" +
         "Use this tool to:\n" +
-        "- List all columns on a table to see what fields are available\n" +
+        "- Search a table's own columns by name or label\n" +
         "- Validate a column name before using it in a query or script\n" +
         "- Find the correct internal element name when you only know the display label\n" +
         "- Check column types, whether a field is mandatory, read-only, or a reference\n\n" +
