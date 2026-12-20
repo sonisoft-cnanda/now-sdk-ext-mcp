@@ -129,6 +129,7 @@ import {
   registerBatchUpdateRecordsTool,
 } from "../tools/batch.js";
 import { registerDiscoverTableBehaviorTool, registerGetBehaviorDetailsTool } from "../tools/behavior.js";
+import { registerDescribeInstanceTool, registerDescribeTableTool } from "../tools/table.js";
 import {
   registerGetCatalogCategoryTool,
   registerGetCatalogItemTool,
@@ -493,6 +494,9 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   query_syslog: registerQuerySyslogTool,
   // ---- query-table
   query_table: registerQueryTableTool,
+  // ---- table: start here
+  describe_instance: registerDescribeInstanceTool,
+  describe_table: registerDescribeTableTool,
   // ---- schema
   discover_table_schema: registerDiscoverTableSchemaTool,
   explain_field: registerExplainFieldTool,

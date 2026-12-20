@@ -170,6 +170,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "count_records",
             "aggregate_query",
             "aggregate_grouped",
+            "describe_instance",
+            "describe_table",
             "discover_table_schema",
             "discover_table_behavior",
             "get_behavior_details",
@@ -258,6 +260,9 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "scripting. Deliberately includes execute_script — an admin package " +
             "without it is not an admin package.",
         tools: [
+            // Where the session is, and what is configured on a table, before changing either.
+            "describe_instance",
+            "describe_table",
             "query_table",
             "query_syslog",
             "count_records",
@@ -312,6 +317,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "workflows (including authoring and publishing flows, running and testing them, " +
             "and sending flow messages, which need execute), and the app repo.",
         tools: [
+            // The current application and update set, before anything is captured.
+            "describe_instance",
             "find_task",
             "query_table",
             "approve_change",
@@ -389,6 +396,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             ...WORKFLOW_READ_TOOLS,
             "query_table",
             "query_syslog",
+            "describe_instance",
+            "describe_table",
             "discover_table_schema",
             "discover_table_behavior",
             "get_behavior_details",

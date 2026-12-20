@@ -86,6 +86,96 @@ change beyond that file.
 
 ---
 
+## describe_instance
+
+Start here on an instance. One call says which instance this is and its release, who is signed in and the roles held, the application new work is created in, the update set that captures changes, whether this server may write or run scripts, and the applications developed on the instance. Read-only; available in the `full`, `readonly`, `developer`, `admin`, `change_manager` and `flow_developer` packages.
+
+A part that cannot be read is listed under INCOMPLETE with the reason and the rest is still returned. The text warns when the current update set is a Default update set or is closed.
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` | Instance auth alias |
+| `applications` | integer | No | `25` | How many applications developed on the instance to list, 0 to 200 |
+
+### Example Output
+
+```
+dev — https://dev.example.com
+  Release      Xanadu · glide-xanadu-07-02-2024__patch4
+  Signed in    pat.dev (Pat Developer)
+  Roles        2, including admin: admin, itil
+
+WORKING IN
+  Application  Global (global)
+  Update set   Default [in progress]
+               This is a Default update set: changes captured in it are not meant to be moved to another instance. Create and select a named one before making changes that should move.
+
+THIS SERVER MAY
+  read         yes
+  write        no    refused by NEX_POLICY_DENY; this is set in the server's environment and a tool call cannot change it
+  execute      yes   run scripts and tests on the instance
+
+NEXT
+  describe_table {table: "<table>"}   everything configured on a table: columns, rules, policies, access controls, form
+```
+
+`structuredContent` carries the same facts: `instance`, `user` (with every role), `version`, `application`, `updateSet`, `customApplications`, `permitted`, `status` and `warnings`. No credential is returned, only the alias and the URL.
+
+---
+
+## describe_table
+
+Start here for anything about a table. One call returns what a record of the table is made of and what acts on it: where the table sits, every column including inherited ones, what runs on the server (business rules, data policies, access controls, flows, legacy workflows) and what runs only in a form (UI policies, client scripts, UI actions, the form layout). Read-only; available in the `full`, `readonly`, `developer`, `admin` and `flow_developer` packages.
+
+The text result is a brief, the same one `nex table` prints:
+
+1. The table and where it sits.
+2. **WHAT EXISTS**: a count of every part, split by the table each item is defined on. A part that could not be read says so and is never shown as 0.
+3. Each part at one line per item. Conditions are cut to 100 characters; script bodies are not included.
+4. **NOT LISTED**: parts that did not fit the size limit, each with the call that lists it.
+5. **MORE**: the exact calls for script bodies, long choice lists, one access control, another form view and the parent table.
+
+Business rules and UI actions defined on the `global` table apply to every table. They are counted and not listed unless `include_global` is true: an out-of-box instance has about 70 global business rules, nearly all of which only define functions for other scripts.
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` | Instance auth alias |
+| `table` | string | Yes | — | Table name, e.g. `incident`. Not the label |
+| `show` | string[] | No | — | Return only these parts, in full, with no size limit: `columns`, `business_rules`, `data_policies`, `acls`, `flows`, `workflows`, `ui_policies`, `client_scripts`, `ui_actions`, `form`, `state_models` |
+| `brief` | boolean | No | `false` | Only the counts of what exists |
+| `include_global` | boolean | No | `false` | Also list what is defined on the `global` table |
+| `include_inactive` | boolean | No | `false` | Also list inactive items and columns |
+| `view` | string | No | Default view | Form view to describe, by name |
+| `max_bytes` | integer | No | `28000` | Size limit of the text. Ignored with `show` |
+
+### Example Usage
+
+```json
+{
+  "name": "describe_table",
+  "arguments": { "table": "incident", "instance": "dev" }
+}
+```
+
+Then, for a part the brief counted but did not list:
+
+```json
+{
+  "name": "describe_table",
+  "arguments": { "table": "incident", "instance": "dev", "show": ["acls"] }
+}
+```
+
+`structuredContent` is the index, not the lists: `table`, `records`, `status`, `facets` (one entry per part with its count, where it takes effect and whether it was read), `warnings` and `next`. The lists are in the text: a whole profile of a real incident table is about 200 KB of JSON and 28 KB as the brief.
+
+Use `discover_table_behavior` for script bodies and `query_table` for the records themselves.
+
+---
+
 ## execute_script
 
 Execute JavaScript on a ServiceNow instance using Scripts - Background.
