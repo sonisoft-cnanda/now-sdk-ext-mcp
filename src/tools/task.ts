@@ -110,8 +110,10 @@ export function registerAssignTaskTool(server: McpServer): void {
       annotations: annotationsFor("assign_task"),
       title: "Assign Task",
       description:
-        "Assign a task record to a user and optionally an assignment group. " +
-        "Works on any task-based table (incident, change_request, problem, sc_task, etc.).",
+        "Assign a task record to a user, to an assignment group, or to both. " +
+        "Works on any task-based table (incident, change_request, problem, sc_task, etc.). " +
+        "Give at least one of assigned_to and assignment_group. The record that comes back is checked: " +
+        "a user or group the instance does not find is an error, not a silent empty field.",
       inputSchema: {
         instance: z.string().optional().describe(INSTANCE_DESC),
         table: z
@@ -124,15 +126,16 @@ export function registerAssignTaskTool(server: McpServer): void {
           .describe("The sys_id of the task record to assign."),
         assigned_to: z
           .string()
+          .optional()
           .describe(
-            "The sys_id or user_name of the user to assign the task to."
+            "The sys_id or user_name of the user to assign the task to. Optional when assignment_group is given."
           ),
         assignment_group: z
           .string()
           .optional()
           .describe(
-            "The sys_id of the assignment group. Optional — if provided, the record's " +
-            "assignment_group field is also updated."
+            "The sys_id or exact name of the assignment group. Optional when assigned_to is given; " +
+            "with both, both fields are set."
           ),
       },
     },
@@ -153,7 +156,7 @@ export function registerAssignTaskTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Task ${table}/${result.sys_id}${number} assigned successfully to ${assigned_to}.`,
+              text: `Task ${table}/${result.sys_id}${number} assigned successfully to ${[assigned_to, assignment_group ? `group ${assignment_group}` : ""].filter(Boolean).join(", ")}.`,
             },
           ],
         };

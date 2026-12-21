@@ -1858,6 +1858,7 @@ Remove a column, capturing every DELETE (dictionary, labels, and anything the pl
 | `confirm` | string | **Yes** | — | `<table>.<column>` exactly. |
 | `acknowledge_data_loss` | boolean | No | — | The user agreed the column's values are deleted with it. |
 | `acknowledge_dependent_deletes` | boolean | No | — | The user agreed the dependent client scripts and UI policy actions are deleted too. |
+| `acknowledge_orphan_choices` | boolean | No | — | The column has choices of its own and the user agreed they are left behind. Without it a column with choices is refused (`column_has_choices`): remove them first with `remove_choice`. |
 
 ---
 
@@ -2244,8 +2245,8 @@ Assign a task record to a user and optionally an assignment group. Works on any 
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `table` | string | **Yes** | — | Table name (e.g., `"incident"`, `"change_request"`, `"sc_task"`). |
 | `record_sys_id` | string | **Yes** | — | sys_id of the task record to assign. |
-| `assigned_to` | string | **Yes** | — | sys_id or user_name of the user to assign to. |
-| `assignment_group` | string | No | — | sys_id of the assignment group. If provided, updates the `assignment_group` field. |
+| `assigned_to` | string | No | — | sys_id or user_name of the user to assign to. Give this, `assignment_group`, or both. |
+| `assignment_group` | string | No | — | sys_id or exact name of the assignment group. A user or group the instance does not find is an error. |
 
 ### Example Usage
 

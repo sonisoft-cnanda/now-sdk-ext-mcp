@@ -106,7 +106,9 @@ export function registerDiscoverTableSchemaTool(server: McpServer): void {
               includeUIPolicies: include_ui_policies,
               includeBusinessRules: include_business_rules,
             }) : undefined;
-            return { ...document, choiceTables: extra?.choiceTables, relationships: extra?.relationships, uiPolicies: extra?.uiPolicies, businessRules: extra?.businessRules };
+            // A part the older reader could not read, or cut short, is said: an empty list would read as "none".
+            return { ...document, choiceTables: extra?.choiceTables, relationships: extra?.relationships, uiPolicies: extra?.uiPolicies, businessRules: extra?.businessRules,
+              partWarnings: extra?.warnings ?? [] };
           }
         );
 
@@ -128,6 +130,7 @@ export function registerDiscoverTableSchemaTool(server: McpServer): void {
         for (const field of schema.fields) lines.push(fieldLine(field, schema.table));
         // A read that was cut short or failed: the list above is then not the whole story.
         for (const warning of schema.warnings) lines.push("", `INCOMPLETE: ${warning.message}`);
+        for (const warning of schema.partWarnings) lines.push("", `INCOMPLETE: ${warning}`);
 
         // Choice tables
         if (schema.choiceTables && schema.choiceTables.length > 0) {
