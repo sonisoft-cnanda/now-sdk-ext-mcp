@@ -140,6 +140,7 @@ describe('lookup_table tool', () => {
       expect(queryParams.sysparm_fields).toContain('name')
       expect(queryParams.sysparm_fields).toContain('label')
       expect(queryParams.sysparm_fields).toContain('super_class')
+      expect(queryParams.sysparm_fields).toContain('super_class.name')
       expect(queryParams.sysparm_fields).toContain('is_extendable')
     })
 
@@ -201,6 +202,7 @@ describe('lookup_table tool', () => {
               name: 'incident',
               label: 'Incident',
               super_class: { display_value: 'Task', value: 'task-sys-id' },
+              'super_class.name': { display_value: 'task', value: 'task' },
               is_extendable: { display_value: 'true', value: 'true' },
               number_ref: { display_value: 'INC', value: 'inc-ref-id' },
               sys_scope: { display_value: 'Global', value: 'global-id' },
@@ -220,7 +222,8 @@ describe('lookup_table tool', () => {
       const text = (result.content as any[])[0].text
       expect(text).toContain('incident (Incident)')
       expect(text).toContain('sys_id: abc123')
-      expect(text).toContain('Extends: Task')
+      // The name a query needs, then the label: it used to print the label alone.
+      expect(text).toContain('Extends: task (Task)')
       expect(text).toContain('Extendable: true')
       expect(text).toContain('Number prefix: INC')
       expect(text).toContain('Scope: Global')

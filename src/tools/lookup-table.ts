@@ -30,6 +30,7 @@ interface SysDbObjectRecord {
   name: any;
   label: any;
   super_class: any;
+  "super_class.name"?: any;
   is_extendable: any;
   number_ref: any;
   sys_scope: any;
@@ -103,7 +104,9 @@ export function registerLookupTableTool(server: McpServer): void {
               {
                 sysparm_query: query,
                 sysparm_fields:
-                  "sys_id,name,label,super_class,is_extendable,number_ref,sys_scope",
+                  // super_class.name: the display value of a table reference is its label ("Task"), and what
+                  // a query or a script needs is the name ("task").
+                  "sys_id,name,label,super_class,super_class.name,is_extendable,number_ref,sys_scope",
                 sysparm_limit: limit,
                 sysparm_display_value: "all",
               }
@@ -148,7 +151,9 @@ export function registerLookupTableTool(server: McpServer): void {
             const name = str(table.name);
             const label = str(table.label);
             const sysId = str(table.sys_id);
-            const parent = str(table.super_class);
+            const parentLabel = str(table.super_class);
+            const parentName = str(table["super_class.name"]);
+            const parent = parentName ? (parentLabel && parentLabel !== parentName ? `${parentName} (${parentLabel})` : parentName) : parentLabel;
             const extendable = str(table.is_extendable);
             const numberRef = str(table.number_ref);
             const scope = str(table.sys_scope);
