@@ -1056,6 +1056,7 @@ Read configuration affecting a table: business rules, UI actions, client scripts
 | `include_inherited` | boolean | No | `true` | Include applicable ancestor behavior |
 | `include_inactive` | boolean | No | `false` | Include inactive/draft candidates where discoverable |
 | `name` | string | No | — | Metadata name contains this text; maximum 128 characters, no caret or newline |
+| `when` | array | No | — | Business rules only: those that run `before`, `after`, `async` or on `display`. Other kinds are not filtered by it. |
 | `sys_ids` | string[] | No | — | Up to 50 metadata source IDs, each 32 hexadecimal characters; for known flow IDs use `get_behavior_details` |
 | `limit` | integer | No | `50` | Items per category, 1–200 |
 | `cursors` | object | No | — | Category-to-`nextCursor` map; retain the original table, filters and detail selection |
