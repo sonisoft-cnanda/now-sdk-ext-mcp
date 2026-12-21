@@ -2283,7 +2283,7 @@ Resolve an incident by setting its state to Resolved (6) with resolution notes. 
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `sys_id` | string | **Yes** | — | sys_id of the incident to resolve. |
 | `resolution_notes` | string | **Yes** | — | Notes describing how the incident was resolved. Written to the `close_notes` field. |
-| `close_code` | string | No | — | Close code (e.g., `"Solved (Permanently)"`, `"Solved (Work Around)"`, `"Not Solved (Not Reproducible)"`). |
+| `close_code` | string | No | — | A resolution code this instance offers, by value or label. Read them with `explain_field` on `incident.close_code`: they differ between releases. A code the instance does not offer is refused before anything is written. |
 
 ### Example Usage
 
@@ -2294,7 +2294,7 @@ Resolve an incident by setting its state to Resolved (6) with resolution notes. 
     "instance": "myinstance",
     "sys_id": "abc123def456789",
     "resolution_notes": "Restarted the application server. Service restored.",
-    "close_code": "Solved (Permanently)"
+    "close_code": "Known error"
   }
 }
 ```
@@ -2320,7 +2320,7 @@ Close an incident by setting its state to Closed (7). The incident should typica
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `sys_id` | string | **Yes** | — | sys_id of the incident to close. |
 | `close_notes` | string | **Yes** | — | Notes describing why the incident is being closed. |
-| `close_code` | string | No | — | Close code (e.g., `"Solved (Permanently)"`, `"Solved (Work Around)"`, `"Closed/Resolved by Caller"`). |
+| `close_code` | string | No | — | A resolution code this instance offers, by value or label. Read them with `explain_field` on `incident.close_code`: they differ between releases. A code the instance does not offer is refused before anything is written. |
 
 ### Example Usage
 
@@ -2331,7 +2331,7 @@ Close an incident by setting its state to Closed (7). The incident should typica
     "instance": "myinstance",
     "sys_id": "abc123def456789",
     "close_notes": "Confirmed resolution with caller. No recurrence.",
-    "close_code": "Solved (Permanently)"
+    "close_code": "Known error"
   }
 }
 ```

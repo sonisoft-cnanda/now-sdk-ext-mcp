@@ -207,8 +207,10 @@ export function registerResolveIncidentTool(server: McpServer): void {
           .string()
           .optional()
           .describe(
-            'The close code for the resolution (e.g., "Solved (Permanently)", ' +
-            '"Solved (Work Around)", "Not Solved (Not Reproducible)").'
+            "A resolution code THIS instance offers for incident.close_code: its value or its label. The codes " +
+              "differ between releases, so read them first with explain_field {table: \"incident\", field: \"close_code\"}. " +
+              "A code the instance does not offer is refused before anything is written, with the valid ones named: " +
+              "the platform would otherwise save a different code in its place and report success."
           ),
       },
     },
@@ -281,8 +283,10 @@ export function registerCloseIncidentTool(server: McpServer): void {
           .string()
           .optional()
           .describe(
-            'The close code for the closure (e.g., "Solved (Permanently)", ' +
-            '"Solved (Work Around)", "Closed/Resolved by Caller").'
+            "A resolution code THIS instance offers for incident.close_code: its value or its label. The codes " +
+              "differ between releases, so read them first with explain_field {table: \"incident\", field: \"close_code\"}. " +
+              "A code the instance does not offer is refused before anything is written, with the valid ones named: " +
+              "the platform would otherwise save a different code in its place and report success."
           ),
       },
     },
