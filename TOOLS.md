@@ -621,20 +621,18 @@ Tip: Use an application's sys_id as the `scope` parameter in execute_script to r
 
 ## lookup_table
 
-Search for ServiceNow tables by name or label. Queries the `sys_db_object` table to find and validate table names.
+Find ServiceNow tables by name or label. Use it when you have a label (`"Configuration Item"`) and need the internal name (`cmdb_ci`), or to check that a table name exists before using it.
 
-Use this tool to:
-- Verify a table name exists before using it with `query_table` or in GlideRecord scripts
-- Discover the correct internal name for a table when you only know the display label
-- Find related tables (e.g., search `"incident"` to see incident, incident_task, etc.)
-- Check table hierarchy (which table a table extends)
+Matching is case-insensitive and partial, on the name and on the label. The best matches come first: an exact name, then an exact label, then names and labels that start with the term, then the rest by name. `nex table --search` in the CLI uses the same search and gives the same tables in the same order.
+
+No match is an empty result, not an error.
 
 ### Parameters
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
-| `search_term` | string | **Yes** | — | Table name or label to search for. Case-insensitive partial matching (contains). Examples: `"incident"`, `"cmdb_ci"`, `"Change Request"`. |
+| `search_term` | string | **Yes** | — | Part of a table name or label, 1 to 80 characters. Case-insensitive partial matching (contains). Examples: `"incident"`, `"cmdb_ci"`, `"Change Request"`. |
 | `limit` | number | No | `25` | Maximum number of results to return (1-100). |
 
 ### Example Usage
@@ -659,23 +657,23 @@ Found: 3 table(s)
 
 1. incident (Incident)
    sys_id: b4211c11795632108bb291bde809c9e5
-   Extends: Task
-   Extendable: false
+   Extends: task (Task)
+   Extendable: true
    Number prefix: INC
-   Scope: Global
+   Scope: global
 
 2. incident_fact_table (Incident Fact Table)
    sys_id: 0c7b0411791232108bb291bde809c915
    Extendable: false
-   Scope: Global
+   Scope: global
 
 3. incident_task (Incident Task)
    sys_id: f4211c11795632108bb291bde809c953
-   Extends: Task
+   Extends: task (Task)
    Extendable: false
-   Scope: Global
+   Scope: global
 
-Tip: Use the table name (not label) with query_table or in GlideRecord scripts. Use lookup_columns to see the columns available on a table.
+Tip: Use the table name (not label) with query_table or in GlideRecord scripts. Use describe_table for everything configured on a table, or lookup_columns for its columns.
 ```
 
 ---

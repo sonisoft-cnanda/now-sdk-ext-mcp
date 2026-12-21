@@ -1,51 +1,16 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { TableAPIRequest } from "@sonisoft/now-sdk-ext-core";
-import {
-  withConnectionRetry,
-  isRetryableResponse,
-} from "../common/connection.js";
+import { isTableReadError, TableHierarchy } from "@sonisoft/now-sdk-ext-core";
+import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
-/**
- * Coerce any Table API field value to a plain string.
- *
- * With `sysparm_display_value=true`, non-reference fields come back as
- * strings, but reference fields arrive as `{ display_value, link }`.
- * This helper normalises both shapes to a string.
- */
-function str(field: any): string {
-  if (field == null) return "";
-  if (typeof field === "string") return field;
-  if (typeof field === "object" && "display_value" in field) {
-    return String(field.display_value ?? "");
-  }
-  return String(field);
-}
-
-interface SysDbObjectRecord {
-  sys_id: any;
-  name: any;
-  label: any;
-  super_class: any;
-  "super_class.name"?: any;
-  is_extendable: any;
-  number_ref: any;
-  sys_scope: any;
-}
-
-interface SysDbObjectResponse {
-  result: SysDbObjectRecord[];
-}
 
 /**
  * Registers the lookup_table tool on the MCP server.
  *
- * Searches sys_db_object (the ServiceNow table registry) by table name
- * or label. Useful for validating table names before using them in
- * query_table, execute_script, or other tools.
+ * Finds tables by name or label through core's TableHierarchy.search, the same search `nex table --search`
+ * uses, so the two give the same tables in the same order. It used to query sys_db_object itself: results came
+ * back in name order, so a search for "incident" could list incident_alert before incident, and the parent was
+ * printed as its label where a query needs its name.
  */
 export function registerLookupTableTool(server: McpServer): void {
   server.registerTool(
@@ -54,15 +19,13 @@ export function registerLookupTableTool(server: McpServer): void {
       annotations: annotationsFor("lookup_table"),
       title: "Lookup Table",
       description:
-        "Search for ServiceNow tables by name or label. Queries the sys_db_object table " +
-        "to find and validate table names.\n\n" +
-        "Use this tool to:\n" +
-        "- Verify a table name exists before using it with query_table or in GlideRecord scripts\n" +
-        "- Discover the correct internal name for a table when you only know the display label\n" +
-        "- Find related tables (e.g., search \"incident\" to see incident, incident_alert, etc.)\n" +
-        "- Check table hierarchy (which table a table extends)\n\n" +
-        "Returns: table name (internal), label (display), parent table, " +
-        "whether it is extendable, number prefix, and application scope.",
+        "Find ServiceNow tables by name or label. Use it when you have a label (\"Configuration Item\") and need " +
+        "the internal name (cmdb_ci), or to check that a table name exists before using it.\n\n" +
+        "Matching is case-insensitive and partial, on the name and on the label. The best matches come first: " +
+        "an exact name, then an exact label, then names and labels that start with the term, then the rest by name.\n\n" +
+        "Returns for each table: its name, label, the table it extends (by name), whether it can be extended, " +
+        "its number prefix and its application scope. No match is an empty result, not an error.\n\n" +
+        "Next: describe_table for everything configured on a table; lookup_columns for its columns.",
       inputSchema: {
         instance: z
           .string()
@@ -75,7 +38,7 @@ export function registerLookupTableTool(server: McpServer): void {
         search_term: z
           .string()
           .describe(
-            "Table name or label to search for. Case-insensitive partial matching (contains). " +
+            "Part of a table name or label, 1 to 80 characters. Case-insensitive partial matching (contains). " +
               'Examples: "incident", "cmdb_ci", "Change Request".'
           ),
         limit: z
@@ -88,97 +51,45 @@ export function registerLookupTableTool(server: McpServer): void {
     },
     async ({ instance, search_term, limit }) => {
       try {
-        const response = await withConnectionRetry(
-          instance,
-          async (snInstance) => {
-            const tableApi = new TableAPIRequest(snInstance);
-
-            // ^NQ OR grouping: search by internal name or display label
-            const query =
-              `nameLIKE${search_term}` +
-              `^NQlabelLIKE${search_term}` +
-              `^ORDERBYname`;
-
-            const resp = await tableApi.get<SysDbObjectResponse>(
-              "sys_db_object",
-              {
-                sysparm_query: query,
-                sysparm_fields:
-                  // super_class.name: the display value of a table reference is its label ("Task"), and what
-                  // a query or a script needs is the name ("task").
-                  "sys_id,name,label,super_class,super_class.name,is_extendable,number_ref,sys_scope",
-                sysparm_limit: limit,
-                sysparm_display_value: "all",
-              }
-            );
-
-            if (isRetryableResponse(resp)) {
-              const status = resp?.status ?? "unknown";
-              throw new Error(`HTTP ${status} querying sys_db_object`);
-            }
-
-            return resp;
-          }
+        const found = await withConnectionRetry(instance, async (snInstance) =>
+          new TableHierarchy(snInstance).search(search_term, { limit })
         );
-
-        if (response.status !== 200) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `Error querying tables: HTTP ${response.status} ${response.statusText}`,
-              },
-            ],
-            isError: true,
-          };
-        }
-
-        const tables = response.bodyObject?.result ?? [];
 
         const lines: string[] = [];
         lines.push("=== Table Search Results ===");
-        lines.push(`Search: "${search_term}"`);
-        lines.push(`Found: ${tables.length} table(s)`);
+        lines.push(`Search: "${found.term}"`);
+        const shown = found.tables.length;
+        const total = found.truncated ? `more than ${found.total}` : String(found.total);
+        lines.push(`Found: ${total} table(s)${shown < found.total || found.truncated ? `, the ${shown} nearest shown` : ""}`);
 
-        if (tables.length === 0) {
+        if (shown === 0) {
           lines.push("");
           lines.push(
             "No tables found matching your search. " +
               "Try a shorter or different search term."
           );
         } else {
-          tables.forEach((table, index) => {
-            const name = str(table.name);
-            const label = str(table.label);
-            const sysId = str(table.sys_id);
-            const parentLabel = str(table.super_class);
-            const parentName = str(table["super_class.name"]);
-            const parent = parentName ? (parentLabel && parentLabel !== parentName ? `${parentName} (${parentLabel})` : parentName) : parentLabel;
-            const extendable = str(table.is_extendable);
-            const numberRef = str(table.number_ref);
-            const scope = str(table.sys_scope);
-
+          found.tables.forEach((table, index) => {
             lines.push("");
-            lines.push(
-              `${index + 1}. ${name}` + (label ? ` (${label})` : "")
-            );
-            lines.push(`   sys_id: ${sysId}`);
-            if (parent) {
-              lines.push(`   Extends: ${parent}`);
+            lines.push(`${index + 1}. ${table.name}` + (table.label ? ` (${table.label})` : ""));
+            lines.push(`   sys_id: ${table.sysId}`);
+            if (table.extends) {
+              // The name first: it is what a query or a script needs. The label alone used to be printed.
+              lines.push(`   Extends: ${table.extends.name}${table.extends.label && table.extends.label !== table.extends.name ? ` (${table.extends.label})` : ""}`);
             }
-            lines.push(`   Extendable: ${extendable || "false"}`);
-            if (numberRef) {
-              lines.push(`   Number prefix: ${numberRef}`);
+            lines.push(`   Extendable: ${table.extendable === true ? "true" : "false"}`);
+            if (table.numberPrefix) {
+              lines.push(`   Number prefix: ${table.numberPrefix}`);
             }
-            if (scope) {
-              lines.push(`   Scope: ${scope}`);
+            if (table.scope) {
+              lines.push(`   Scope: ${table.scope}`);
             }
           });
 
           lines.push("");
           lines.push(
             "Tip: Use the table name (not label) with query_table or in GlideRecord scripts. " +
-              "Use lookup_columns to see the columns available on a table."
+              "Use describe_table for everything configured on a table, or lookup_columns for its columns."
           );
         }
 
@@ -191,8 +102,9 @@ export function registerLookupTableTool(server: McpServer): void {
           ],
         };
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : String(error);
+        const message = isTableReadError(error)
+          ? error.warning.message
+          : error instanceof Error ? error.message : String(error);
         return {
           content: [
             {
