@@ -85,7 +85,17 @@ export function registerQueryTableTool(server: McpServer): void {
           .max(1000)
           .default(20)
           .describe(
-            "Maximum number of records to return. Default is 20, max is 1000."
+            "Records per page. Default is 20, max is 1000. The output says how many match in all and, when more " +
+            "do, the offset to pass for the next page."
+          ),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .default(0)
+          .describe(
+            "Skip this many matching records: the page to read. Pass the offset the previous page names under " +
+            "'More:'. Records come sorted by sys_id unless the query has its own ORDERBY, so pages do not overlap."
           ),
         display_value: z
           .boolean()
@@ -104,7 +114,7 @@ export function registerQueryTableTool(server: McpServer): void {
           ),
       },
     },
-    async ({ instance, table, query, fields, limit, display_value, validate }) => {
+    async ({ instance, table, query, fields, limit, offset, display_value, validate }) => {
       try {
         const notChecked: string[] = [];
         const response = await withConnectionRetry(
@@ -125,10 +135,13 @@ export function registerQueryTableTool(server: McpServer): void {
             }
             const tableApi = new TableAPIRequest(snInstance);
 
+            // A sort order, so that one page does not repeat or skip records of another: ORDERBYsys_id when the
+            // query has none. The instance applies no fixed order otherwise.
             const queryParams: Record<string, string | number> = {
               sysparm_limit: limit,
+              sysparm_offset: offset ?? 0,
+              sysparm_query: /(?:^|\^)ORDERBY/.test(query ?? "") ? (query as string) : query ? `${query}^ORDERBYsys_id` : "ORDERBYsys_id",
             };
-            if (query) queryParams.sysparm_query = query;
             if (fields) queryParams.sysparm_fields = fields;
             if (display_value) queryParams.sysparm_display_value = "true";
 
@@ -178,12 +191,20 @@ export function registerQueryTableTool(server: McpServer): void {
         lines.push(`Table: ${table}`);
         if (query) lines.push(`Query: ${query}`);
         if (fields) lines.push(`Fields: ${fields}`);
-        lines.push(`Records returned: ${records.length}${total !== undefined && total > records.length ? ` of ${total} matching` : ""}`);
+        // Whether more match is said as a fact with the offset to pass, not left to be inferred from the count:
+        // a page shorter than limit is not the end (rows the user may not read are left out after counting).
+        const start = offset ?? 0;
+        const more = total === undefined ? records.length >= limit : start + records.length < total && records.length > 0;
+        const span = records.length ? `${start + 1}-${start + records.length}` : "none";
+        lines.push(`Records returned: ${records.length} (${span}${total === undefined ? "" : ` of ${total} matching`})`);
+        lines.push(more
+          ? `More: ${total === undefined ? "more records may match" : `${total - start - records.length} more match`}. Call query_table again with the same arguments and offset ${start + Math.max(records.length, 1)}.`
+          : `More: none. ${start > 0 ? "This is the last page." : "Every matching record is in this result."}`);
         for (const line of notChecked) lines.push(`Not checked: ${line}`);
 
         if (records.length === 0) {
           lines.push("");
-          lines.push("No records found matching the query.");
+          lines.push(total ? `No records on this page; the query matches ${total} in all.` : "No records found matching the query.");
         } else {
           records.forEach((record, index) => {
             lines.push("");

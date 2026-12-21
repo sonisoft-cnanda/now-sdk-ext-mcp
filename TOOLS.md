@@ -377,6 +377,7 @@ Use this for general-purpose data retrieval from any table (incident, sys_user, 
 | `fields` | string | No | all fields | Comma-separated list of field names to return (e.g., `"sys_id,number,short_description"`). |
 | `limit` | number | No | `20` | Maximum number of records to return (1-1000). |
 | `display_value` | boolean | No | `false` | When true, returns display values instead of internal values for reference and choice fields. |
+| `offset` | number | No | `0` | Skip this many matching records: the page to read. The output names the next offset under `More:` while more records match. Records are sorted by `sys_id` unless the query has its own `ORDERBY`, so pages do not overlap. |
 | `validate` | boolean | No | `true` | Check every field named in `query` and `fields` against the table's columns first, inherited ones included and dot-walks followed. An unknown field is an error naming the column most likely meant, and nothing is queried: the Table API ignores a condition on a field the table does not have and returns unrelated records. |
 
 ### Example Usage
@@ -426,6 +427,8 @@ Records returned: 2
 ```
 
 ---
+
+Every result says `More: none.` or `More: N more match. Call query_table again with the same arguments and offset X.` That line, not the number of rows, says whether to read again: a page shorter than `limit` is not the end, because the instance leaves out records the user may not read after counting them.
 
 A response that is not a list of records is an error (`the instance returned no list of records`), never an empty result. When the instance reports a total, the output says `Records returned: N of M matching`.
 
