@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { EffectiveSchema, SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
+import { EffectiveSchema, isTableReadError, SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
 import { fieldLine, toSchemaDocument } from "../common/effective-schema.js";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
@@ -12,6 +12,16 @@ import { annotationsFor } from "../common/annotations.js";
  * types, references, and optionally choice values, relationships,
  * UI policies, and business rules.
  */
+/**
+ * For a table that is not found: usually a label passed where the name belongs ("Configuration Item" for cmdb_ci).
+ * Empty for any other error.
+ */
+function notFoundAdvice(error: unknown): string {
+  return isTableReadError(error) && error.warning.code === "not_found"
+    ? " Find the table's name with lookup_table, which searches names and labels."
+    : "";
+}
+
 export function registerDiscoverTableSchemaTool(server: McpServer): void {
   server.registerTool(
     "discover_table_schema",
@@ -194,7 +204,7 @@ export function registerDiscoverTableSchemaTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Error discovering table schema: ${message}`,
+              text: `Error discovering table schema: ${message}${notFoundAdvice(error)}`,
             },
           ],
           isError: true,
@@ -333,7 +343,7 @@ export function registerExplainFieldTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Error explaining field: ${message}`,
+              text: `Error explaining field: ${message}${notFoundAdvice(error)}`,
             },
           ],
           isError: true,

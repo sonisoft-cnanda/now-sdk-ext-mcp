@@ -10,6 +10,7 @@ const explainField = jest.fn<(table: string, field: string) => Promise<Record<st
 const retry = jest.fn<(alias: string | undefined, operation: (instance: ServiceNowInstance) => Promise<unknown>) => Promise<unknown>>();
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   EffectiveSchema: jest.fn().mockImplementation(() => ({ read })),
+  isTableReadError: (value: unknown) => (value as { name?: string } | undefined)?.name === 'TableReadError',
   SchemaDiscovery: jest.fn().mockImplementation(() => ({ discoverTableSchema, explainField })),
 }));
 jest.unstable_mockModule('../../../src/common/connection.js', () => ({ withConnectionRetry: retry }));
@@ -132,3 +133,16 @@ describe('toSchemaDocument', () => {
     expect(document.fields[1].defaultValue).toBe('1');
   });
 });
+
+describe('a table that is not found', () => {
+  it('points both schema tools at lookup_table: the usual cause is a label where the name belongs', async () => {
+    read.mockRejectedValue(Object.assign(new Error('x'), { name: 'TableReadError', message: 'Table Configuration Item was not found, or this user cannot read its definition.',
+      warning: { code: 'not_found', message: 'Table Configuration Item was not found, or this user cannot read its definition.', sourceTable: 'sys_db_object' } }));
+    for (const [name, args] of [['discover_table_schema', { table: 'Configuration Item' }], ['explain_field', { table: 'Configuration Item', field: 'name' }]] as const) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).toBe(true);
+      expect((result.content as Array<{ text: string }>)[0].text).toContain("was not found, or this user cannot read its definition. Find the table's name with lookup_table");
+    }
+  });
+});
+
