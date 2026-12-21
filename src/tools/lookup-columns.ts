@@ -1,52 +1,17 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { TableAPIRequest } from "@sonisoft/now-sdk-ext-core";
-import {
-  withConnectionRetry,
-  isRetryableResponse,
-} from "../common/connection.js";
+import { EffectiveSchema, isTableReadError } from "@sonisoft/now-sdk-ext-core";
+import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
-/**
- * Coerce any Table API field value to a plain string.
- *
- * With `sysparm_display_value=true`, non-reference fields come back as
- * strings, but reference fields arrive as `{ display_value, link }`.
- * This helper normalises both shapes to a string.
- */
-function str(field: any): string {
-  if (field == null) return "";
-  if (typeof field === "string") return field;
-  if (typeof field === "object" && "display_value" in field) {
-    return String(field.display_value ?? "");
-  }
-  return String(field);
-}
-
-interface SysDictionaryRecord {
-  element: any;
-  column_label: any;
-  internal_type: any;
-  max_length: any;
-  reference: any;
-  mandatory: any;
-  active: any;
-  read_only: any;
-  default_value: any;
-}
-
-interface SysDictionaryResponse {
-  result: SysDictionaryRecord[];
-}
 
 /**
  * Registers the lookup_columns tool on the MCP server.
  *
- * Searches sys_dictionary for columns on a specific table. Useful for
- * validating column names and discovering available fields before
- * building queries or scripts.
+ * Searches the columns a record of a table has, by name or label. Useful for validating a column name and for
+ * finding the internal name behind a label before building a query or a script.
+ *
+ * It used to query sys_dictionary for the one table name, so a search on incident did not find state, priority
+ * or number, which incident inherits from task. It reads core's EffectiveSchema now, as discover_table_schema does.
  */
 export function registerLookupColumnsTool(server: McpServer): void {
   server.registerTool(
@@ -55,18 +20,16 @@ export function registerLookupColumnsTool(server: McpServer): void {
       annotations: annotationsFor("lookup_columns"),
       title: "Lookup Table Columns",
       description:
-        "List or search the columns (fields) a ServiceNow table DEFINES ITSELF. Queries the sys_dictionary " +
-        "table to find column names, types, and metadata for a given table.\n\n" +
-        "Columns inherited from a parent table are NOT returned: incident inherits number, state, priority " +
-        "and short_description from task, and a search on incident does not find them. For every column a " +
-        "record has, call discover_table_schema or describe_table; for one inherited column, explain_field.\n\n" +
+        "Search the columns (fields) of a ServiceNow table by name or label. Columns the table inherits are " +
+        "included: a search for \"state\" on incident finds state, which task defines.\n\n" +
         "Use this tool to:\n" +
-        "- Search a table's own columns by name or label\n" +
         "- Validate a column name before using it in a query or script\n" +
-        "- Find the correct internal element name when you only know the display label\n" +
-        "- Check column types, whether a field is mandatory, read-only, or a reference\n\n" +
-        "Returns: element name (internal), column label (display), type, " +
-        "max length, reference target, mandatory/read-only/active flags.",
+        "- Find the internal element name when you only know the display label\n" +
+        "- Check a column's type, whether it is mandatory or read-only, and what a reference points to\n\n" +
+        "Returns, for each match: element name (internal), label, type, reference target, mandatory and " +
+        "read-only, maximum length, default, and the table that defines it when that is a parent table.\n\n" +
+        "For every column at once use discover_table_schema; for one column's choice values, explain_field; " +
+        "for the rules, policies and access controls on the table as well, describe_table.",
       inputSchema: {
         instance: z
           .string()
@@ -78,6 +41,7 @@ export function registerLookupColumnsTool(server: McpServer): void {
           ),
         table: z
           .string()
+          .regex(/^[a-zA-Z][a-zA-Z0-9_]*$/)
           .describe(
             "The internal table name to look up columns for (e.g., " +
               '"incident", "cmdb_ci_server", "sys_user"). ' +
@@ -90,7 +54,7 @@ export function registerLookupColumnsTool(server: McpServer): void {
             "Optional filter to search columns by element name or label. " +
               "Case-insensitive partial matching (contains). " +
               'Examples: "assigned", "priority", "sys_created". ' +
-              "If omitted, returns all columns on the table."
+              "If omitted, returns the columns in name order, the table's own first."
           ),
         limit: z
           .number()
@@ -104,114 +68,36 @@ export function registerLookupColumnsTool(server: McpServer): void {
     },
     async ({ instance, table, search_term, limit }) => {
       try {
-        const response = await withConnectionRetry(
-          instance,
-          async (snInstance) => {
-            const tableApi = new TableAPIRequest(snInstance);
-
-            // Base filter: columns for this table, excluding the
-            // "collection" row which is the table definition itself.
-            const base = `name=${table}^internal_type!=collection`;
-
-            let query: string;
-            if (search_term) {
-              // ^NQ OR grouping: search by element name or column label
-              query =
-                `${base}^elementLIKE${search_term}` +
-                `^NQ${base}^column_labelLIKE${search_term}` +
-                `^ORDERBYelement`;
-            } else {
-              query = `${base}^ORDERBYelement`;
-            }
-
-            const resp = await tableApi.get<SysDictionaryResponse>(
-              "sys_dictionary",
-              {
-                sysparm_query: query,
-                sysparm_fields:
-                  "element,column_label,internal_type,max_length,reference,mandatory,active,read_only,default_value",
-                sysparm_limit: limit,
-                sysparm_display_value: "all",
-              }
-            );
-
-            if (isRetryableResponse(resp)) {
-              const status = resp?.status ?? "unknown";
-              throw new Error(`HTTP ${status} querying sys_dictionary`);
-            }
-
-            return resp;
-          }
-        );
-
-        if (response.status !== 200) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `Error querying columns: HTTP ${response.status} ${response.statusText}`,
-              },
-            ],
-            isError: true,
-          };
-        }
-
-        const columns = response.bodyObject?.result ?? [];
+        const schema = await withConnectionRetry(instance, snInstance => new EffectiveSchema(snInstance).read(table, { inlineChoices: 0 }));
+        const wanted = search_term?.trim().toLowerCase();
+        const matching = wanted
+          ? schema.columns.filter(column => column.name.toLowerCase().includes(wanted) || column.label.toLowerCase().includes(wanted))
+          : schema.columns;
+        const columns = matching.slice(0, limit);
 
         const lines: string[] = [];
         lines.push(`=== Columns for table: ${table} ===`);
         if (search_term) {
           lines.push(`Search: "${search_term}"`);
         }
-        lines.push(`Found: ${columns.length} column(s)`);
+        lines.push(`Found: ${matching.length} column(s)${matching.length > columns.length ? `, showing the first ${columns.length}; raise limit or narrow the search for the rest` : ""}`);
 
         if (columns.length === 0) {
           lines.push("");
-          if (search_term) {
-            lines.push(
-              `No columns matching "${search_term}" found on table "${table}". ` +
-                "Try a shorter search term or omit it to see all columns."
-            );
-          } else {
-            lines.push(
-              `No columns found for table "${table}". ` +
-                "Verify the table name is correct using lookup_table."
-            );
-          }
+          lines.push(search_term
+            ? `No columns matching "${search_term}" found on table "${table}" or the tables it extends. ` +
+              `Try a shorter search term, or list every column with discover_table_schema {table: "${table}"}.`
+            : `No columns found for table "${table}". Verify the table name is correct using lookup_table.`);
         } else {
-          columns.forEach((col, index) => {
-            const element = str(col.element);
-            const label = str(col.column_label);
-            const type = str(col.internal_type);
-            const ref = str(col.reference);
-            const mandatory = str(col.mandatory);
-            const readOnly = str(col.read_only);
-            const active = str(col.active);
-
+          columns.forEach((column, index) => {
             lines.push("");
-            lines.push(
-              `${index + 1}. ${element}` + (label ? ` (${label})` : "")
-            );
-
-            // Type line — include reference target when applicable
-            let typeLine = `   Type: ${type}`;
-            if (ref) {
-              typeLine += ` -> ${ref}`;
-            }
-            lines.push(typeLine);
-
-            lines.push(
-              `   Mandatory: ${mandatory || "false"} | ` +
-                `Read-only: ${readOnly || "false"} | ` +
-                `Active: ${active || "true"}`
-            );
-
-            if (col.max_length) {
-              lines.push(`   Max length: ${str(col.max_length)}`);
-            }
-            if (col.default_value) {
-              lines.push(`   Default: ${str(col.default_value)}`);
-            }
+            lines.push(`${index + 1}. ${column.name}` + (column.label ? ` (${column.label})` : ""));
+            lines.push(`   Type: ${column.type}${column.reference ? ` -> ${column.reference}` : ""}`);
+            lines.push(`   Mandatory: ${column.mandatory} | Read-only: ${column.readOnly}`);
+            if (column.inherited) lines.push(`   Defined on: ${column.definedOn} (inherited)`);
+            if (column.maxLength) lines.push(`   Max length: ${column.maxLength}`);
+            if (column.default) lines.push(`   Default: ${column.default.dynamic ? "(computed when the record is created)" : column.default.value}`);
+            if (column.choices) lines.push(`   Choices: ${column.choices.count}${column.choices.kind === "suggestion" ? " suggestions (any text allowed)" : ""}; values with explain_field {table: "${table}", field: "${column.name}"}`);
           });
 
           lines.push("");
@@ -220,27 +106,13 @@ export function registerLookupColumnsTool(server: McpServer): void {
               "GlideRecord scripts, and the fields parameter of query_table."
           );
         }
+        for (const warning of schema.warnings) lines.push("", `INCOMPLETE: ${warning.message}`);
 
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: lines.join("\n"),
-            },
-          ],
-        };
+        return { content: [{ type: "text" as const, text: lines.join("\n") }] };
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : String(error);
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Error looking up columns: ${message}`,
-            },
-          ],
-          isError: true,
-        };
+        const message = error instanceof Error ? error.message : String(error);
+        const next = isTableReadError(error) && error.warning.code === "not_found" ? " Find the table name with lookup_table." : "";
+        return { content: [{ type: "text" as const, text: `Error looking up columns: ${message}${next}` }], isError: true };
       }
     }
   );

@@ -682,15 +682,9 @@ Tip: Use the table name (not label) with query_table or in GlideRecord scripts. 
 
 ## lookup_columns
 
-List or search columns (fields) on a ServiceNow table. Queries the `sys_dictionary` table to find column names, types, and metadata for a given table.
+Search the columns (fields) of a table by name or label. Columns the table inherits are included: a search for `state` on `incident` finds `state`, which `task` defines. Each match shows its element name, label, type, reference target, mandatory and read-only, maximum length, default, and the defining table when that is a parent.
 
-Use this tool to:
-- List all columns on a table to see what fields are available
-- Validate a column name before using it in a query or script
-- Find the correct internal element name when you only know the display label
-- Check column types, whether a field is mandatory, read-only, or a reference
-
-> **Note:** Only columns defined directly on the specified table are returned. Inherited columns (e.g., `priority` on `incident`, which is defined on `task`) are not included. Query the parent table to see inherited fields.
+For every column at once use `discover_table_schema`; for one column's choice values, `explain_field`.
 
 ### Parameters
 
