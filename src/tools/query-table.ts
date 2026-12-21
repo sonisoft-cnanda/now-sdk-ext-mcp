@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { TableAPIRequest } from "@sonisoft/now-sdk-ext-core";
+import { checkQueryFields, fieldList, isPolicyRefusal, queryFieldReader, TableAPIRequest } from "@sonisoft/now-sdk-ext-core";
 import {
   withConnectionRetry,
   isRetryableResponse,
@@ -9,6 +9,17 @@ import { annotationsFor } from "../common/annotations.js";
 
 interface TableResponse {
   result: Record<string, unknown>[];
+}
+
+/** A field the table does not have, said as nex query says it. Nothing was queried. */
+class UnknownFieldError extends Error {
+  constructor(unknown: Array<{ field: string; path: string; suggestion?: string; table: string }>) {
+    super(unknown.map(entry => `unknown field '${entry.field}' on ${entry.table}${entry.path !== entry.field ? `, in '${entry.path}'` : ""}` +
+      `${entry.suggestion ? ` (did you mean ${entry.suggestion}?)` : ""}`).join("; ") +
+      ". The Table API ignores a condition on a field the table does not have and returns unrelated records, so nothing was queried. " +
+      "lookup_columns lists the table's columns; validate: false skips the check.");
+    this.name = "UnknownFieldError";
+  }
 }
 
 /**
@@ -27,7 +38,11 @@ export function registerQueryTableTool(server: McpServer): void {
         "the specified criteria. Supports encoded query strings, field selection, " +
         "and display value resolution.\n\n" +
         "Use this for general-purpose data retrieval from any table (incident, " +
-        "sys_user, cmdb_ci, change_request, etc.).",
+        "sys_user, cmdb_ci, change_request, etc.).\n\n" +
+        "Every field named in query and fields is checked first against the table's columns, inherited " +
+        "ones included and dot-walks followed: the Table API ignores a condition on a field the table does not " +
+        "have and returns unrelated records. An unknown field is an error naming the column most likely meant. " +
+        "validate: false skips the check. A response that is not a list of records is an error, never an empty result.",
       inputSchema: {
         instance: z
           .string()
@@ -80,13 +95,34 @@ export function registerQueryTableTool(server: McpServer): void {
             "reference and choice fields. For example, assignment_group returns " +
             "the group name instead of the sys_id."
           ),
+        validate: z
+          .boolean()
+          .default(true)
+          .describe(
+            "Check the fields named in query and fields against the table's columns before querying. " +
+            "Default true. Set false only for a field the check cannot know, such as a dynamic one."
+          ),
       },
     },
-    async ({ instance, table, query, fields, limit, display_value }) => {
+    async ({ instance, table, query, fields, limit, display_value, validate }) => {
       try {
+        const notChecked: string[] = [];
         const response = await withConnectionRetry(
           instance,
           async (snInstance) => {
+            // The same check as nex query (core's QueryFields): an unknown field is refused before the query.
+            if (validate !== false) {
+              let check: Awaited<ReturnType<typeof checkQueryFields>> | undefined;
+              try {
+                check = await checkQueryFields(table, query, fieldList(fields), queryFieldReader(snInstance));
+              } catch (error) {
+                if (isPolicyRefusal(error)) throw error;
+                notChecked.push(`the fields were not checked: ${error instanceof Error ? error.message : "the columns could not be read"}`);
+              }
+              if (check?.unknown.length) throw new UnknownFieldError(check.unknown);
+              if (check?.schemaError) notChecked.push(`the fields were not checked: ${check.schemaError}`);
+              for (const line of [...(check?.notChecked ?? []), ...(check?.unread ?? []).map(condition => `condition '${condition}' could not be read`)]) notChecked.push(line);
+            }
             const tableApi = new TableAPIRequest(snInstance);
 
             const queryParams: Record<string, string | number> = {
@@ -124,14 +160,26 @@ export function registerQueryTableTool(server: McpServer): void {
           };
         }
 
-        const records = response.bodyObject?.result ?? [];
+        // Only a list of records is a result. A missing or malformed result used to read as "no records".
+        const result: unknown = (response.bodyObject as { result?: unknown } | undefined)?.result;
+        if (!Array.isArray(result) || result.some(row => row === null || typeof row !== "object" || Array.isArray(row))) {
+          const shape = result === undefined ? "no result" : result === null ? "result null" : Array.isArray(result) ? "a result with entries that are not records" : `result ${typeof result}`;
+          return {
+            content: [{ type: "text" as const, text: `Error querying table "${table}": the instance returned no list of records (HTTP 200 with ${shape}).` }],
+            isError: true,
+          };
+        }
+        const records = result as Record<string, unknown>[];
+        const totalHeader = (response.headers as Record<string, unknown> | undefined)?.["x-total-count"];
+        const total = typeof totalHeader === "string" && /^\d+$/.test(totalHeader) ? Number(totalHeader) : undefined;
         const lines: string[] = [];
 
         lines.push("=== Query Results ===");
         lines.push(`Table: ${table}`);
         if (query) lines.push(`Query: ${query}`);
         if (fields) lines.push(`Fields: ${fields}`);
-        lines.push(`Records returned: ${records.length}`);
+        lines.push(`Records returned: ${records.length}${total !== undefined && total > records.length ? ` of ${total} matching` : ""}`);
+        for (const line of notChecked) lines.push(`Not checked: ${line}`);
 
         if (records.length === 0) {
           lines.push("");
@@ -162,7 +210,7 @@ export function registerQueryTableTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Error querying table: ${message}`,
+              text: error instanceof UnknownFieldError ? message : `Error querying table: ${message}`,
             },
           ],
           isError: true,
