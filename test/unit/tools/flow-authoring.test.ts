@@ -25,7 +25,7 @@ const ctor = (o: unknown) => jest.fn().mockImplementation(() => o)
 class PolicyRefusal extends Error {}
 class CoreError extends Error { constructor(public code: string, message: string, public detail?: any) { super(message) } }
 
-// The real key classifier: redaction of structured results is tested against what core treats as a secret.
+// The real key classifier and message redactor: redaction of structured results is tested against what core treats as a secret.
 const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js')
 
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
@@ -36,7 +36,7 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   FlowSafeEdit: ctor(safeEdit), FlowCaptureVerifier: ctor(capture),
   toCreateManifest: jest.fn((r: any) => ({ ...r.manifest, errorHandling: { actions: [] } })),
   isPolicyRefusal: (e: unknown) => e instanceof PolicyRefusal,
-  redactMessage: (m: string) => m.replace(/secret-\w+/g, '[redacted]'),
+  redactMessage: realRedact.redactMessage,
   // Modules imported alongside (working-set, logging).
   WorkingSetManager: jest.fn(), UpdateSetExporter: jest.fn(), WorkingSetError: class extends Error {}, UpdateSetExportError: class extends Error {},
   Logger: jest.fn().mockImplementation(() => ({ debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() })),
@@ -425,6 +425,16 @@ describe('values that reach an encoded query are refused before any request', ()
     expect(mockWithConnectionRetry).not.toHaveBeenCalled()
   })
 
+  it('copy_flow_verified\'s name pattern, as a client sees it in the JSON Schema (no flags), accepts a name and refuses the rest', async () => {
+    const { tools: listed } = await client.listTools()
+    const schema: any = listed.find((t) => t.name === 'copy_flow_verified')!.inputSchema
+    const pattern = new RegExp(schema.properties.name.pattern)
+    for (const ok of ['Copy', 'P1 note (copy) — été', 'Java script: notes']) expect(pattern.test(ok)).toBe(true)
+    for (const no of ['Copy\u0007', 'a\nb', 'x\u007f', 'y\u0085', 'a^b', 'javascript:x', 'JavaScript :x', 'Copy JAVASCRIPT:1']) expect(pattern.test(no)).toBe(false)
+    expect((await call('copy_flow_verified', { source_flow: F, name: 'Copy\u0001' })).isError).toBe(true)
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
+  })
+
   const bad: Array<[string, Record<string, unknown>]> = [
     ['name', { ...manifest, name: 'javascript:gs.getUserID()' }],
     ['action type', { ...manifest, actions: [{ type: 'Log^ORname=x' }] }],
@@ -533,6 +543,43 @@ describe('structured credential redaction', () => {
     const doc: any = fenced(text)
     expect(doc.manifest.actions[0].inputs).toEqual({ password: '[redacted]', client_secret: '[redacted]', url: 'https://x' })
     expect(text).toContain('Do not pass this document back to update_flow as it is')
+  })
+
+  // The shapes core's FlowUpdatePlanner gives a change: {component, order, type, input, before, after}.
+  const coreChanges = [
+    { component: 'action', order: 1, type: 'REST Step', input: 'password', before: 'old-SYNTH-1', after: 'new-SYNTH-2' },
+    { component: 'subflow', order: 2, type: 'Login', input: 'client_secret', before: { value: 'old-SYNTH-3' }, after: 'new-SYNTH-4' },
+    { component: 'input', input: 'api_key', before: 'old-SYNTH-5', after: 'new-SYNTH-6' },
+    { component: 'action', order: 3, type: 'Log', input: 'message', before: 'hello', after: 'bye' },
+  ]
+  const secrets = ['old-SYNTH-1', 'new-SYNTH-2', 'old-SYNTH-3', 'new-SYNTH-4', 'old-SYNTH-5', 'new-SYNTH-6']
+  const checkChanges = (text: string) => {
+    for (const v of secrets) expect(text).not.toContain(v)
+    const doc: any = fenced(text)
+    expect(doc.changes[0]).toEqual({ component: 'action', order: 1, type: 'REST Step', input: 'password', before: '[redacted]', after: '[redacted]' })
+    expect(doc.changes[1].before).toBe('[redacted]')
+    expect(doc.changes[2]).toEqual({ component: 'input', input: 'api_key', before: '[redacted]', after: '[redacted]' })
+    expect(doc.changes[3]).toEqual(coreChanges[3])
+    expect(text).toContain('6 credential-like value(s)')
+  }
+
+  it('plan_flow_update masks the before and after of a change to a credential input', async () => {
+    updater.updateFlowFromManifest.mockResolvedValue({ ...(CASES[1].ok as any), changes: coreChanges })
+    checkChanges((await call('plan_flow_update', { flow: F, manifest: { actions: [{ order: 1, inputs: { password: 'new-SYNTH-2' } }] } })).text)
+  })
+
+  it('update_flow masks the before and after of a change to a credential input', async () => {
+    updater.updateFlowFromManifest.mockResolvedValue({ ...(CASES[2].ok as any), changes: coreChanges })
+    checkChanges((await call('update_flow', { flow: F, manifest: { actions: [{ order: 1, inputs: { password: 'new-SYNTH-2' } }] }, update_set: SET })).text)
+  })
+
+  it.each([['field', { field: 'password', operation: '=', value: 'v-SYNTH-7' }], ['inputName', { inputName: 'token', value: 'v-SYNTH-7' }],
+    ['element', { element: 'client_secret', displayValue: 'v-SYNTH-7' }], ['key', { key: 'api_key', value: 'v-SYNTH-7' }],
+    ['type', { name: 'neutral', type: 'Password2', default_value: 'v-SYNTH-7' }]] as const)('masks a value beside a credential named by %s', async (_by, entry) => {
+    exporter.export.mockResolvedValue({ ...(CASES[3].ok as any), manifest: { ...manifest, notes: [entry] } })
+    const { text } = await call('export_flow', { flow: F })
+    expect(text).not.toContain('v-SYNTH-7')
+    expect(text).toContain('1 credential-like value(s)')
   })
 
   it('a cut document says it is incomplete and must not be passed back', async () => {

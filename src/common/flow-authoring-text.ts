@@ -76,8 +76,13 @@ export function manifestQueryProblem(manifest: Record<string, unknown>): string 
   return undefined;
 }
 
-/** A display name sent as an exact `name=` query value: no `^`, control characters, or `javascript:`. */
-export const QUERY_SAFE_NAME = /^(?![\s\S]*javascript\s*:)[^^\p{Cc}]+$/iu;
+/**
+ * A display name sent as an exact `name=` query value: no `^`, control characters (C0, DEL and C1), or `javascript:` in
+ * any case. Written without flags on purpose: the JSON Schema a client sees carries only the pattern's source, so a
+ * `u` or `i` flag would be lost there (and a `\p{...}` escape would turn into literal characters).
+ */
+export const QUERY_SAFE_NAME =
+  /^(?![\s\S]*[jJ][aA][vV][aA][sS][cC][rR][iI][pP][tT]\s*:)[^^\u0000-\u001f\u007f-\u009f]+$/;
 
 const PROTOTYPE_KEYS = ["__proto__", "constructor", "prototype"];
 

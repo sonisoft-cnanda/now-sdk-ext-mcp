@@ -14,7 +14,7 @@ const validateActionDefinition = jest.fn()
 class PolicyRefusal extends Error {}
 class CoreError extends Error { constructor(public code: string, message: string, public detail?: any) { super(message) } }
 
-// The real key classifier: redaction of structured results is tested against what core treats as a secret.
+// The real key classifier and message redactor: redaction of structured results is tested against what core treats as a secret.
 const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js')
 
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
@@ -23,7 +23,7 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   FlowCaptureVerifier: jest.fn().mockImplementation(() => capture),
   validateActionDefinition,
   isPolicyRefusal: (e: unknown) => e instanceof PolicyRefusal,
-  redactMessage: (m: string) => m.replace(/secret-\w+/g, '[redacted]'),
+  redactMessage: realRedact.redactMessage,
   WorkingSetManager: jest.fn(), UpdateSetExporter: jest.fn(), WorkingSetError: class extends Error {}, UpdateSetExportError: class extends Error {},
   Logger: jest.fn().mockImplementation(() => ({ debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() })),
   configureLogging: jest.fn(), redactValue: jest.fn((v: unknown) => v), flushLogs: jest.fn(() => Promise.resolve()),
@@ -193,18 +193,36 @@ describe('structured credential redaction', () => {
   it('get_flow_action_definition masks a value beside a credential name, keeps the document parseable, and says not to pass it back as-is', async () => {
     const withSecret = { ...definition, id: A, scope: 'global',
       inputs: [{ name: 'password', type: 'password2', label: 'Password', default_value: 'pw-SYNTH-1', mandatory: true },
-        { name: 'note', type: 'string', default_value: 'token: kept? no, this is text' }],
+        { name: 'note', type: 'string', default_value: 'token: tk-SYNTH-3 pasted into a note' }],
       steps: [{ ...definition.steps[0], extended_inputs: [{ name: 'api_key', type: 'string', value: 'key-SYNTH-2' }, { name: 'message', value: '{{action.message}}' }] }] }
     designer.getDefinition.mockResolvedValue(withSecret)
     const { text } = await call('get_flow_action_definition', { sys_id: A })
     expect(text).not.toContain('pw-SYNTH-1')
     expect(text).not.toContain('key-SYNTH-2')
+    expect(text).not.toContain('tk-SYNTH-3')
     const doc: any = fenced(text)
+    expect(JSON.stringify(doc)).not.toContain('tk-SYNTH-3')
+    expect(doc.inputs[1].default_value).toBe('token: [redacted] pasted into a note')
     expect(doc.inputs[0]).toEqual({ name: 'password', type: 'password2', label: 'Password', default_value: '[redacted]', mandatory: true })
     expect(doc.steps[0].extended_inputs[0].value).toBe('[redacted]')
     expect(doc.steps[0].extended_inputs[1].value).toBe('{{action.message}}')
     expect(text).toContain('Do not pass this document back to update_flow_action as it is')
     expect(text).not.toContain('pass it back whole')
+  })
+
+  it.each(['password', 'password2', 'PASSWORD2', 'Password (2 Way Encrypted)'])('masks the value fields of an input of type %j whatever its name', async (type) => {
+    const neutral = { ...definition, id: A, scope: 'global',
+      inputs: [{ name: 'pin', type, label: 'PIN', default_value: 'demo-SYNTH-4', value: 'val-SYNTH-5', mandatory: false },
+        { name: 'note', type: 'string', default_value: 'plain' }],
+      steps: [{ ...definition.steps[0], extended_inputs: [{ name: 'code', internal_type: { value: type, display_value: 'x' }, value: 'ext-SYNTH-6' }] }] }
+    designer.getDefinition.mockResolvedValue(neutral)
+    const { text } = await call('get_flow_action_definition', { sys_id: A })
+    for (const v of ['demo-SYNTH-4', 'val-SYNTH-5', 'ext-SYNTH-6']) expect(text).not.toContain(v)
+    const doc: any = fenced(text)
+    expect(doc.inputs[0]).toEqual({ name: 'pin', type, label: 'PIN', default_value: '[redacted]', value: '[redacted]', mandatory: false })
+    expect(doc.inputs[1].default_value).toBe('plain')
+    expect(doc.steps[0].extended_inputs[0].value).toBe('[redacted]')
+    expect(text).toContain('3 credential-like value(s)')
   })
 
   it('a definition with no credentials comes back unchanged and without the warning', async () => {

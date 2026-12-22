@@ -11,8 +11,10 @@ import { fenceData } from "./tool-text.js";
  * where it does match it can eat a closing quote and leave the document unparseable. So here:
  *
  * - a key that names a credential (core's `isSecretKey`, plus a few more) has its whole value replaced;
- * - an object whose `name` names a credential has its value-carrying fields (`value`, `displayValue`,
- *   `default_value`, ...) replaced;
+ * - an object that names a credential in a naming field (`name`, `input`, `inputName`, `field`, `element`, `key`: an
+ *   input descriptor, a planned change `{input, before, after}`, a condition token `{field, value}`), or whose field
+ *   type (`type`, `internal_type`, `internalType`, `type_label`) is a password type, has its value-carrying fields
+ *   (`value`, `displayValue`, `default_value`, `before`, `after`, ...) replaced, whatever it is called;
  * - every other string goes through `redactMessage`, so a `Bearer ...` or `password=...` inside text is caught too.
  *
  * The result is still valid JSON, and the caller is told how many values were replaced.
@@ -21,8 +23,33 @@ import { fenceData } from "./tool-text.js";
 /** Credential names core's `isSecretKey` does not cover. */
 const EXTRA_SECRET_KEY = /^(private[_-]?key|privatekey|passphrase|pwd|x[_-]api[_-]key|api[_-]key|client[_-]?key|signing[_-]?key|bearer)$/i;
 
-/** Fields that carry an input's or output's value, masked when a sibling `name` names a credential. */
-const VALUE_FIELD = /value|^default$/i;
+/** Fields that carry an input's or output's value (or a planned change's old and new value). */
+const VALUE_FIELD = /value|^(default|before|after|term)$/i;
+
+/** Fields that name the input, output or column whose value sits beside them in the same object. */
+const NAMING_FIELDS = ["name", "input", "inputName", "input_name", "field", "element", "key"];
+
+/** Fields that give the field type of the value beside them. */
+const TYPE_FIELDS = ["type", "internal_type", "internalType", "type_label", "typeLabel"];
+
+/** password, password2 (and its label "Password (2 Way Encrypted)"), in any case. */
+const PASSWORD_TYPE = /^password(2|\s*\(2 way encrypted\))?$/i;
+
+/** A type field's text: a string, or a reference's `{value, display_value}`. */
+function typeText(node: unknown): string[] {
+  if (typeof node === "string") return [node.trim()];
+  if (node && typeof node === "object" && !Array.isArray(node)) {
+    const ref = node as Record<string, unknown>;
+    return [ref.value, ref.display_value, ref.displayValue, ref.name].filter((t): t is string => typeof t === "string").map((t) => t.trim());
+  }
+  return [];
+}
+
+/** Whether this object's value fields carry a credential: it names one, or its field type is a password type. */
+function holdsCredential(record: Record<string, unknown>): boolean {
+  if (NAMING_FIELDS.some((f) => typeof record[f] === "string" && isCredentialName(record[f] as string))) return true;
+  return TYPE_FIELDS.some((f) => typeText(record[f]).some((t) => PASSWORD_TYPE.test(t)));
+}
 
 const MAX_DEPTH = 64;
 
@@ -57,12 +84,12 @@ export function redactStructured<T = unknown>(value: T): Redacted<T> {
     try {
       if (Array.isArray(node)) return node.map((entry) => walk(entry, depth + 1));
       const record = node as Record<string, unknown>;
-      const named = typeof record.name === "string" && isCredentialName(record.name);
+      const named = holdsCredential(record);
       const out: Record<string, unknown> = {};
       for (const key of Object.keys(record)) {
         const child = record[key];
         const empty = child === null || child === undefined || child === "";
-        if (isCredentialName(key) || (named && VALUE_FIELD.test(key))) {
+        if (isCredentialName(key) || (named && VALUE_FIELD.test(key) && !NAMING_FIELDS.includes(key) && !TYPE_FIELDS.includes(key))) {
           // An empty value is kept as it is: it carries no secret, and "empty" is itself a useful fact.
           out[key] = empty || typeof child === "boolean" ? child : mask();
         } else {
@@ -102,7 +129,7 @@ export function jsonBlock(value: unknown, what: string, options: JsonBlockOption
     `the document above is INCOMPLETE and not valid JSON: do not pass it back${passBack}. Ask for a narrower view, ` +
     options.narrower;
   const note = redacted
-    ? `${redacted} credential-like value(s) (a key or input named like password, token, secret, api key, ...) were ` +
+    ? `${redacted} credential-like value(s) (a key or input named like password, token, secret, api key, ..., or a field of password type) were ` +
       `replaced with "${REDACTED}" before this was returned. Do not pass this document back${passBack} as it is: the ` +
       `placeholder would be saved in place of the real value. Replace each "${REDACTED}" with the real value, or leave ` +
       "that part out, first.\n"
