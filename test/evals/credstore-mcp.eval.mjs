@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { evalOAuthGrants } from "./oauth-grants.mjs";
 
 const alias = "fixture-dev";
 const fixturePassword = "fabricated-password-never-log";
+const sdkFixturePassword = "fabricated-sdk-password-never-log";
 const fixtureRecord = { sys_id: "0123456789abcdef0123456789abcdef", number: "INC0000001" };
 const runDir = await mkdtemp(join(tmpdir(), "now-sdk-ext-mcp-credstore-eval-"));
 const storePath = join(runDir, "credentials.json");
@@ -53,8 +55,36 @@ function setup(args, env = isolatedEnv) {
   return spawnSync(process.execPath, ["dist/auth.js", ...args], { env, encoding: "utf8", timeout: 10000 });
 }
 
-const mockInstance = createServer((request, response) => {
-  requests.push({ method: request.method, url: request.url, authorization: request.headers.authorization });
+function assertQuerySession(before, source) {
+  const queryRequests = requests.slice(before);
+  const logins = queryRequests.filter(({ loginSource }) => loginSource !== undefined);
+  assert.deepEqual(logins.map(({ loginSource }) => loginSource), [source]);
+  const reads = queryRequests.filter(({ method, url }) =>
+    method === "GET" && /^\/api\/now\/table\/incident\?/.test(url ?? ""));
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].cookie, `JSESSIONID=fixture-${source}-session`);
+}
+
+const mockInstance = createServer(async (request, response) => {
+  const observed = { method: request.method, url: request.url, cookie: request.headers.cookie };
+  requests.push(observed);
+  if (request.method === "POST" && request.url === "/angular.do?sysparm_type=view_form.login") {
+    let body = "";
+    for await (const chunk of request) body += chunk.toString();
+    const fields = new URLSearchParams(body);
+    const password = fields.get("user_password");
+    const source = password === sdkFixturePassword ? "sdk" : password === fixturePassword ? "native" : undefined;
+    if (!source || fields.get("user_name") !== "fixture-user") {
+      response.writeHead(401).end();
+      return;
+    }
+    observed.loginSource = source;
+    response.writeHead(200, {
+      "content-type": "application/json",
+      "set-cookie": `JSESSIONID=fixture-${source}-session; Path=/; HttpOnly`,
+    }).end(JSON.stringify({ status: "success" }));
+    return;
+  }
   response.writeHead(200, { "content-type": "application/json" });
   response.end(JSON.stringify({ result: [fixtureRecord] }));
 });
@@ -93,7 +123,33 @@ try {
   const instances = await client.readResource({ uri: "servicenow://instances" });
   assert.deepEqual(JSON.parse(instances.contents[0].text), status.structuredContent);
 
-  const sdk = await connect({ ...storeEnv, SN_AUTH_ALIAS: alias, SN_CRED_STORE_ENABLE: "1", SN_CRED_STORE_DISABLE: "1" });
+  const sdkStoreEnv = {
+    SN_SDK_CREDENTIALS_DIR: join(runDir, "sdk"),
+    SN_SDK_KEY_SOURCE: "env",
+    SN_SDK_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+  };
+  const sdkStorePath = join(sdkStoreEnv.SN_SDK_CREDENTIALS_DIR, "credentials.enc");
+  const sdkCreds = { ...keyStore[alias].creds, password: sdkFixturePassword };
+  const sdkSeed = spawnSync(process.execPath, ["--input-type=commonjs", "-e", `
+    const { readFileSync } = require("node:fs");
+    const { join } = require("node:path");
+    const { credentialsFilePath } = require("@servicenow/sdk-cli/dist/auth/credential-store/file-store.js");
+    const { write } = require("@servicenow/sdk-cli/dist/auth/credential-store/index.js");
+    if (credentialsFilePath() !== join(process.env.HOME, "sdk", "credentials.enc")) {
+      throw new Error("Unexpected SDK fixture path");
+    }
+    write(JSON.parse(readFileSync(0, "utf8"))).catch(() => { process.exitCode = 1; });
+  `], {
+    env: { ...isolatedEnv, ...sdkStoreEnv },
+    input: JSON.stringify({ [alias]: { ...keyStore[alias], creds: sdkCreds } }),
+    timeout: 10000,
+  });
+  assert.equal(sdkSeed.status, 0, "could not seed the isolated SDK credential store");
+  const sdkStoreBefore = await readFile(sdkStorePath);
+  assert.equal(sdkStoreBefore.includes(sdkFixturePassword), false);
+  const sdk = await connect({
+    ...storeEnv, ...sdkStoreEnv, SN_AUTH_ALIAS: alias, SN_CRED_STORE_ENABLE: "1", SN_CRED_STORE_DISABLE: "1",
+  }, sdkCreds.instanceUrl);
   const sdkStatus = await sdk.callTool({ name: "get_auth_status", arguments: {} });
   assert.equal(sdkStatus.structuredContent.credentialStore, "sdk");
   assert.equal(sdkStatus.structuredContent.aliases, null);
@@ -150,7 +206,19 @@ try {
   const successText = JSON.stringify(success);
   assert.equal(success.isError, undefined);
   assert.match(successText, /INC0000001/);
-  assert(requests.slice(beforeBasicQuery).some(({ url }) => /^\/api\/now\/table\/incident\?/.test(url ?? "")));
+  assertQuerySession(beforeBasicQuery, "native");
+
+  const beforeSdkQuery = requests.length;
+  const sdkResult = await sdk.callTool({
+    name: "query_table",
+    arguments: { table: "incident", fields: "sys_id,number", limit: 1 },
+  });
+  const sdkResultText = JSON.stringify(sdkResult);
+  assert.equal(sdkResult.isError, undefined);
+  assert.match(sdkResultText, /INC0000001/);
+  assertQuerySession(beforeSdkQuery, "sdk");
+  assert((await readFile(sdkStorePath)).equals(sdkStoreBefore), "the SDK read modified the encrypted store fixture");
+  assert.equal(await readFile(storePath, "utf8"), JSON.stringify(keyStore));
 
   const requestCount = requests.length;
   const failure = await client.callTool({
@@ -257,8 +325,9 @@ try {
   assert.match(overridden.stderr, /Unset SN_CRED_STORE/);
   assert.equal(JSON.parse(await readFile(join(isolatedEnv.XDG_CONFIG_HOME, "sn-credstore", "config.json"), "utf8")).store, "file");
 
-  const observableOutput = `${successText}\n${failureText}\n${JSON.stringify(status)}\n${setupAliases.stdout}\n${nativeDoctor.stdout}\n${stderr}`;
+  const observableOutput = `${successText}\n${sdkResultText}\n${failureText}\n${JSON.stringify(status)}\n${setupAliases.stdout}\n${nativeDoctor.stdout}\n${stderr}`;
   assert(!observableOutput.includes(fixturePassword), "credential material crossed the MCP/log boundary");
+  assert(!observableOutput.includes(sdkFixturePassword), "SDK credential material crossed the MCP/log boundary");
   assert.match(stderr, /credential source: sn-credstore/);
   assert.match(stderr, /credential source: sdk/);
   assert.doesNotMatch(stderr, /shim installed/);
