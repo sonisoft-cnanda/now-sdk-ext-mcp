@@ -44,6 +44,44 @@ const FLOW_DEBUG_TOOLS = [
     "list_flow_debug_sessions",
 ];
 
+/**
+ * Flow Designer authoring and lifecycle: create from a manifest, plan and apply updates, export, publish, health and
+ * run diagnosis, test runs against a record, execution settings, verified copy, delete, and the edit lock. Reads and
+ * writes together; the readonly package picks the reads out by annotation.
+ */
+const FLOW_AUTHORING_TOOLS = [
+    "create_flow",
+    "plan_flow_update",
+    "update_flow",
+    "export_flow",
+    "publish_flow",
+    "activate_flow_actions",
+    "get_flow_health",
+    "check_flow_publish_readiness",
+    "explain_flow_run",
+    "list_flow_executions",
+    "get_flow_execution_report",
+    "test_flow_with_record",
+    "test_subflow",
+    "get_flow_settings",
+    "set_flow_settings",
+    "copy_flow_verified",
+    "delete_flow",
+    "get_flow_edit_lock_status",
+    "release_flow_edit_lock",
+];
+
+/** Custom Flow Designer actions: step types, read, validate, create, update, test and delete. */
+const FLOW_ACTION_DESIGN_TOOLS = [
+    "list_flow_action_step_types",
+    "get_flow_action_definition",
+    "validate_flow_action_definition",
+    "create_flow_action",
+    "update_flow_action",
+    "test_flow_action",
+    "delete_flow_action",
+];
+
 /** Legacy workflows: find, read, outline, validate and plan the move to Flow Designer. Only validate stores anything (its report). */
 const WORKFLOW_READ_TOOLS = [
     "list_workflows",
@@ -220,8 +258,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
     change_manager: {
         description:
             "Change and release work: change approvals, update sets, flows and " +
-            "workflows (including running flows and sending flow messages, which need " +
-            "execute), and the app repo.",
+            "workflows (including authoring and publishing flows, running and testing them, " +
+            "and sending flow messages, which need execute), and the app repo.",
         tools: [
             "find_task",
             "query_table",
@@ -246,6 +284,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "cancel_flow",
             "get_flow_definition",
             "send_flow_message",
+            ...FLOW_AUTHORING_TOOLS,
+            ...FLOW_ACTION_DESIGN_TOOLS,
             "create_workflow",
             ...WORKFLOW_READ_TOOLS,
             "install_from_app_repo",
@@ -262,8 +302,9 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
 
     flow_developer: {
         description:
-            "Flow Designer work end to end: run, test, copy, inspect and diagnose " +
-            "flows, plus the schema and logs needed to debug them.",
+            "Flow Designer work end to end: author, update, publish, run, test, copy, " +
+            "inspect, diagnose and delete flows and custom actions, plus the schema and " +
+            "logs needed to debug them.",
         tools: [
             "execute_flow",
             "execute_subflow",
@@ -279,6 +320,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "get_flow_definition",
             "send_flow_message",
             ...FLOW_DEBUG_TOOLS,
+            ...FLOW_AUTHORING_TOOLS,
+            ...FLOW_ACTION_DESIGN_TOOLS,
             // Porting a legacy workflow to Flow Designer starts from reading and planning it.
             ...WORKFLOW_READ_TOOLS,
             "query_table",
