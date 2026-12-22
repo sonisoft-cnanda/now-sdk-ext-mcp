@@ -4,6 +4,7 @@ import {
   ServiceNowSettingsInstance,
 } from "@sonisoft/now-sdk-ext-core";
 import { getLogger } from "./logging.js";
+import { credentialStoreMode } from "./auth-config.js";
 
 const log = getLogger("connection");
 
@@ -56,15 +57,15 @@ function resolveAlias(authAlias?: string): string {
   if (!resolved) {
     throw new Error(
       "No instance specified. Either pass an instance alias " +
-        '(e.g., "on my myinstance instance") or set the SN_AUTH_ALIAS environment variable.'
+        '(e.g., "on my myinstance instance") or set the SN_AUTH_ALIAS environment variable. ' +
+        'Use get_auth_status to see configured aliases.'
     );
   }
   return resolved;
 }
 
 /**
- * Returns a ServiceNowInstance using stored credentials from the ServiceNow
- * CLI credential store (snc configure).
+ * Returns a ServiceNowInstance using the configured credential provider in core.
  *
  * Resolution order: explicit authAlias parameter → SN_AUTH_ALIAS env var.
  * Throws if neither is available.
@@ -94,24 +95,11 @@ export async function getServiceNowInstance(
 
   const credential = await resolveSessionCredentials(resolvedAlias);
   if (!credential) {
-    // The previous text told users to run "snc configure", which is not a
-    // command this SDK has ever shipped — so the one actionable line in the
-    // error sent them nowhere.
-    //
-    // Distinguish the two causes, because from here they look identical: with
-    // the shim inactive, a null credential usually means the keyring could not
-    // be unlocked (KeyChain.getPassword() swallows that and returns null)
-    // rather than that the alias is missing. An MCP server is always launched
-    // non-interactively, so that is the likelier of the two.
-    const shimActive = process.env.NOW_SDK_KEYCHAIN_PATCHED === "1";
     throw new Error(
       `No credentials found for auth alias "${resolvedAlias}". ` +
-        (shimActive
-          ? `Run "nex auth list" to see stored aliases, or ` +
-            `"now-sdk-x auth --add <instance>" to add one.`
-          : `The headless credential store is not active, so the SDK is reading ` +
-            `the OS keyring, which this process cannot unlock. Check that ` +
-            `SN_CRED_STORE_DISABLE is unset, then run "nex auth doctor".`)
+        (credentialStoreMode() === "sdk"
+          ? 'Check the alias in the ServiceNow SDK credential store with "now-sdk auth --list".'
+          : 'Use get_auth_status to see configured aliases. Run "nex-mcp-auth add <instance>" in a terminal to add one.')
     );
   }
 
@@ -143,20 +131,6 @@ export function clearInstance(authAlias?: string, options?: ConnectionOptions): 
   if (resolved) {
     instanceCache.delete(cacheKey(resolved, options));
   }
-}
-
-/** Patterns that indicate a connection/session problem worth retrying. */
-/** Set by sn-credstore's shim once it has taken over credential storage. */
-export const CRED_STORE_PATCHED_ENV = "NOW_SDK_KEYCHAIN_PATCHED";
-
-/**
- * True when credentials come from sn-credstore rather than the OS keyring.
- *
- * Exported so callers do not re-spell the variable name and the "=== 1"
- * convention; both were already duplicated once.
- */
-export function isCredStoreActive(): boolean {
-  return process.env[CRED_STORE_PATCHED_ENV] === "1";
 }
 
 const RETRYABLE_PATTERNS =

@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 
-// FIRST, deliberately: redirect SDK credential storage off the OS keyring before
-// anything can read credentials. An MCP server is always launched as a
-// non-interactive child process, where the keyring cannot be unlocked.
+// Select the process-local credential provider before handling any MCP requests.
 import "./common/credstore-boot.js";
 
 // Second, and before anything constructs a core manager: core's loggers are field
@@ -23,6 +21,7 @@ import { registerServiceNowResources } from "./resources/servicenow.js";
 import { TOOL_REGISTRY } from "./tools/registry.js";
 import { registerListToolPackagesTool } from "./tools/tool-packages.js";
 import { registerGetPolicyStatusTool } from "./tools/policy-status.js";
+import { registerGetAuthStatusTool } from "./tools/auth-status.js";
 import { resolveToolPackage, reportResolution } from "./common/tool-packages.js";
 import { readServerVersion } from "./common/version.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -74,6 +73,7 @@ for (const name of activePackage.tools) {
 registerListToolPackagesTool(guarded, activePackage);
 // Likewise: a refused tool call is diagnosed here, whatever the package.
 registerGetPolicyStatusTool(guarded);
+registerGetAuthStatusTool(guarded);
 
 
 // Prevent the process from crashing silently on unexpected errors.

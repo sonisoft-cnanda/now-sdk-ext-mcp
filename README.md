@@ -11,7 +11,7 @@ Use [table behavior discovery](#table-behavior-discovery) to inspect automation,
 ### Prerequisites
 
 - **Node.js** >= 26
-- **ServiceNow CLI credentials** configured via `now-sdk auth --add`
+- **ServiceNow credentials** configured with the bundled command below or supplied by a headless runtime
 
 ### Use the Published Package
 
@@ -45,14 +45,44 @@ npm run build
 
 ### Configure Credentials
 
-This server uses the same credential store as the ServiceNow CLI. If you haven't already, configure your instance credentials:
+The MCP package includes `nex-mcp-auth` for configuring its default credential store. Run it from a terminal:
 
 ```bash
-npm install -g @servicenow/sdk
-now-sdk auth --add https://dev12345.service-now.com --alias dev --type oauth
+npx --yes --package @sonisoft/now-sdk-ext-mcp nex-mcp-auth add dev12345 --alias dev --type oauth
+npx --yes --package @sonisoft/now-sdk-ext-mcp nex-mcp-auth list
 ```
 
-This stores credentials locally. For clients that cannot unlock the OS keyring, import credentials into `@sonisoft/sn-credstore` and set `SN_CRED_STORE_ENABLE=1` in the server environment; see [credential storage](CLAUDE.md#credential-storage).
+OAuth opens a browser. Use `--type basic` for a hidden password prompt. To reuse aliases already configured with the ServiceNow SDK, run `nex-mcp-auth import --from now-sdk` from a session that can read the SDK's store. Use `--from keyring` for SDK 4.13 and earlier. Use the same `npx` prefix for each `nex-mcp-auth` command. A global install exposes `nex-mcp-auth` directly. A source build exposes it as `node dist/auth.js`.
+
+Run `nex-mcp-auth doctor` with the same environment as the server to see which credential source MCP will use and whether the bundled packages support native authentication. Use `--json` for machine-readable output. Run `nex-mcp-auth delete <alias>` to delete one alias from the bundled store. Confirm the prompt or pass `--yes` for noninteractive use.
+
+Use `nex-mcp-auth backend` to check the backend. For an explicit one-time preference, run `nex-mcp-auth backend --set systemd-creds` where `systemd-creds` is available, or `nex-mcp-auth backend --set file` to choose the private, unencrypted file store. This changes the selected backend for future commands. Existing credential data stays in its original backend. `SN_CRED_STORE` overrides the saved preference.
+
+Set `SN_AUTH_ALIAS` in the MCP client config to use an alias by default, or pass an `instance` alias on each call. Use `get_auth_status` or read `servicenow://instances` to see the server's configured aliases. Set `SN_CRED_STORE_DISABLE=1` in the server environment to use the ServiceNow SDK credential store directly.
+
+### Headless OAuth with a user alias
+
+Sign in once with `nex-mcp-auth add <instance> --alias dev --type oauth` from a browser-capable session, or import an existing regular `now-sdk` OAuth alias with `nex-mcp-auth import --from now-sdk`. Import from a session that can read the SDK store. For SDK 4.13 and earlier, use `--from keyring`.
+
+Launch the MCP server with `SN_AUTH_ALIAS=dev` and the same native backend and vault path used during setup. Set `SN_CRED_STORE` and `SN_CRED_STORE_PATH` explicitly if the headless process has a different home or XDG configuration. The MCP process needs a persistent, writable vault and containing directory so it can save rotated tokens. `systemd-creds` requires a compatible host and the same user identity. You can explicitly select `file` for a private, unencrypted vault on a host or container without `systemd-creds`.
+
+After setup, the agent can use the alias over stdio without a terminal, browser, unlocked desktop keyring, or machine client credentials. The server renews the stored OAuth grant and uses the resulting ServiceNow user session with that user's permissions. If sign-in used a custom OAuth app, pass the same `SDK_OAUTH_APP_CLIENT_ID` to MCP. If ServiceNow rejects the refresh token, sign in again for the same alias before resuming. A temporary store or network error can be retried after connectivity or storage returns.
+
+### Headless OAuth Client Credentials
+
+For a ServiceNow OAuth client configured for the client credentials grant, inject these variables into the MCP server process:
+
+| Variable | Example or value |
+|----------|------------------|
+| `SN_AUTH_ALIAS` | `automation` |
+| `SN_CRED_STORE_CLIENT_ALIAS` | `automation` |
+| `SN_CRED_STORE_INSTANCE_URL` | `https://dev12345.service-now.com` |
+| `SN_CRED_STORE_CLIENT_ID` | OAuth client ID from your deployment configuration |
+| `SN_CRED_STORE_CLIENT_SECRET_FILE` | Absolute path to a mounted secret file, or use `SN_CRED_STORE_CLIENT_SECRET` injected by your secret manager |
+
+The environment identity handles its own alias, so a headless container can use it without a local vault. Client credentials support REST operations such as `query_table`. Operations that require a user session, such as browser session creation or role elevation, require a user alias. Keep secret values in your deployment's secret manager.
+
+Choose a distinct name from any stored alias. If an existing vault alias and `SN_CRED_STORE_CLIENT_ALIAS` share a name, the environment client identity takes precedence. `get_auth_status` reports the conflict and both origins. MCP calls take an alias, and authentication diagnostics read configuration metadata without authenticating to ServiceNow.
 
 > **Breaking Change in v2.0.0 (ServiceNow SDK 4.3.0)**
 >
@@ -276,7 +306,10 @@ See **[TOOLS.md](TOOLS.md)** for the full list of available tools with parameter
 |----------|---------|-------------|
 | `SN_AUTH_ALIAS` | _(none)_ | Default ServiceNow auth alias. Used when a tool call doesn't specify an `instance` parameter. |
 | `MCP_TOOL_PACKAGE` | `full` | Tool package or comma-separated union; see [tool packages](TOOLS.md#tool-packages). |
-| `SN_CRED_STORE_ENABLE` | _(unset)_ | Set to `1` to use the imported headless credential store; see [credential storage](CLAUDE.md#credential-storage). |
+| `SN_CRED_STORE_ENABLE` | _(unset)_ | Existing `1` configurations continue to use the default native credential store. |
+| `SN_CRED_STORE_DISABLE` | _(unset)_ | Set to `1` to use the ServiceNow SDK credential store. Takes precedence over `SN_CRED_STORE_ENABLE`. |
+| `SN_CRED_STORE` | `auto` | Select the native backend, for example `systemd-creds` or `file`. Set the same value for setup commands and MCP. |
+| `SN_CRED_STORE_PATH` | _(XDG state dir)_ | Override the native credential store path. Set the same value for setup commands and MCP. |
 | `NEX_LOG_LEVEL` | `info` | Diagnostic log level; logs go to stderr. See [debugging](#debugging) for file logging. |
 | `NEX_EXPORT_DIR` | _(unset)_ | When set, `export_update_set` writes only inside this directory and may replace files there; it must not be writable by other local users. Unset, an export can only create a new file. Exports always need an absolute `.xml` path. |
 | `NEX_BROWSER_SESSION_DIR` | _(unset)_ | Where `create_browser_session` writes Playwright storage-state files (0600, never replaced). Must be an absolute, existing directory owned by you and closed to others (0700), or every call is refused. Unset, a private per-user directory under the system temp directory is used, with the same check. (Windows has no owner or mode to check; the per-user temp directory keeps it private.) |
@@ -314,6 +347,7 @@ test/
 | `npm run test:unit` | Run unit tests with coverage and junit reporting |
 | `npm run test:integration` | Run MCP protocol integration tests |
 | `npm run test:all` | Run all tests |
+| `npm run eval:credstore` | Run the offline stdio credential tests after building. Requires `openssl` for a temporary loopback HTTPS certificate. |
 | `npm run lint` | Type-check with `tsc --noEmit` |
 
 ### Adding a New Tool

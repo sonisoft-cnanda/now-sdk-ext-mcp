@@ -24,7 +24,7 @@ export function registerGetCurrentScopeTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
@@ -106,7 +106,7 @@ export function registerSetCurrentScopeTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
@@ -198,7 +198,7 @@ export function registerListScopedAppsTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."

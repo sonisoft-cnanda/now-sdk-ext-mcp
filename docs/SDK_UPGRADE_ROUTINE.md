@@ -103,10 +103,9 @@ Host prerequisites:
 ## This repo: now-sdk-ext-mcp (step 3)
 
 The MCP server depends on core (`^`) and pins **both** sn-credstore and the SDK packages
-exactly. Keep those pins exact. An MCP client launches the server as a headless child
-process, which is exactly where `SN_CRED_STORE_ENABLE=1` is needed. So a stale sn-credstore
-pin here means the server exits at startup next to a newer global `now-sdk`. That happened
-with 1.1.1 against SDK 4.13.
+exactly. Keep those pins exact. Native credential resolution is the default for the MCP
+process. Verify it with the bundled dependencies and test the separate SDK path with
+`SN_CRED_STORE_DISABLE=1`.
 
 stdout is the JSON-RPC transport. Any stray line there breaks the client's stream.
 

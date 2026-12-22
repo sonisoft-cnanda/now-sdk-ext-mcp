@@ -11,7 +11,7 @@ when you want to *attach* reference data rather than spend a tool call on it.
 
 | URI | What |
 |---|---|
-| `servicenow://instances` | Aliases this server can reach, the alias used when a tool omits one, and which credential store they came from. Contains no secrets. |
+| `servicenow://instances` | Credential source, configured aliases and the alias selected by `SN_AUTH_ALIAS`. Contains metadata only. |
 | `servicenow://{alias}/scope/current` | The application scope currently selected. |
 | `servicenow://{alias}/update-set/current` | The update set currently capturing changes. |
 | `servicenow://{alias}/schema/{table}` | Fields, types and references for a table. |
@@ -23,11 +23,11 @@ back on, so addressing it explicitly is what keeps the two apart.
 
 Two behaviours worth knowing:
 
-- **`servicenow://instances` reports which store it read.** When the sn-credstore
-  shim is inactive the OS keyring is authoritative and cannot be enumerated, so
-  the alias list is `null` with an explanation rather than an empty array — empty
-  would read as "no credentials configured", which is a different thing.
-- **A failed read is a protocol error, not content.** Tools return
+- **`servicenow://instances` reports credential configuration.** The alias list
+  is `null` if the stored aliases are unavailable or the SDK store is selected.
+  A headless OAuth alias can still appear in `clientCredential`. The resource only
+  reads metadata, so it does not test a connection to ServiceNow.
+- **A failed instance-scoped read is a protocol error.** Tools return
   `{isError: true}` so a model reasoning about a result sees the failure in-band.
   A resource is attached rather than reasoned over, so it fails at the protocol
   level and the client decides how to surface it.
@@ -73,6 +73,8 @@ change beyond that file.
 - **`get_policy_status` is always registered** too, for the same reason: when a tool
   is refused, it shows whether `write` and `execute` are permitted and which layer
   (for example `NEX_POLICY_DENY`) decided.
+- **[`get_auth_status`](#get_auth_status) is always registered.** It provides the
+  same metadata as `servicenow://instances` for clients that use tools.
 - **Every failure degrades toward MORE tools, never fewer.** An unrecognised name
   falls back to `full` and says so on stderr. A silently smaller surface would
   look like a broken server, with tools simply absent and no error to search for.
@@ -96,7 +98,7 @@ The script runs server-side with full GlideSystem API access (`GlideRecord`, `Gl
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias (e.g., `"myinstance"`, `"prod"`). This is the alias configured via `snc configure`. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
+| `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias (e.g., `"myinstance"`, `"prod"`). Find configured aliases with `get_auth_status`. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `script` | string | **Yes** | — | The JavaScript code to execute. Use `gs.print()` to output results. |
 | `scope` | string | No | `"global"` | The application scope to execute in: `"global"`, the scope of an application developed on the instance (a `sys_app`, e.g. `"x_myapp_custom"`), or a scope sys_id. Installed store apps (`sys_store_app`) are rejected before the script is sent, with a message saying what the scope is and what to do instead. |
 | `params` | object | No | — | Key-value pairs for parameter substitution. Occurrences of `{paramName}` in the script are replaced with the corresponding value. |
@@ -3302,6 +3304,20 @@ Ask the platform to cancel one active transaction (the Kill action on Active Tra
 A failure says whether the request was sent: refused before sending (for example the transaction has already ended), sent and refused, or unknown (a transport error).
 
 ---
+
+## get_auth_status
+
+Shows the server's credential source, aliases, and `SN_AUTH_ALIAS` setting. Use
+it when a tool reports a missing alias or credential error. An alias marked
+`isDefault` is the stored default. MCP chooses an alias from each tool's
+`instance` parameter or `SN_AUTH_ALIAS`.
+
+When an alias appears in the vault and in the environment, `aliases` shows both
+origins with their `source` fields. `aliasConflict` reports that the environment
+client identity takes precedence for that alias.
+
+Takes no parameters. Returns local metadata without logging in to ServiceNow or
+changing the credentials. Run `nex-mcp-auth` in a terminal to configure aliases.
 
 ## get_policy_status
 

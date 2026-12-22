@@ -28,7 +28,7 @@ export function registerRunAtfTestTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to run the test on. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). If not provided, falls back ' +
             "to the SN_AUTH_ALIAS environment variable."
           ),
@@ -130,7 +130,7 @@ export function registerRunAtfTestSuiteTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to run the suite on. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). If not provided, falls back ' +
             "to the SN_AUTH_ALIAS environment variable."
           ),
