@@ -46,6 +46,8 @@ npm run build
 ### Configure Credentials
 
 > **Breaking change when upgrading from v5.6.0 or earlier.** MCP now selects its bundled credential store by default. If your aliases are in the ServiceNow SDK store, import them with `nex-mcp-auth import --from now-sdk` from a session that can read that store, or set `SN_CRED_STORE_DISABLE=1` in your MCP client configuration to keep using the SDK store. Use `--from keyring` when importing aliases from SDK 4.13 or earlier.
+>
+> Leaving `SN_CRED_STORE_DISABLE` unset or empty, or setting it to `0` or `false` (case-insensitive), selects the bundled store.
 
 The MCP package includes `nex-mcp-auth` for configuring its default credential store. Run it from a terminal:
 
@@ -309,7 +311,7 @@ See **[TOOLS.md](TOOLS.md)** for the full list of available tools with parameter
 | `SN_AUTH_ALIAS` | _(none)_ | Default ServiceNow auth alias. Used when a tool call doesn't specify an `instance` parameter. |
 | `MCP_TOOL_PACKAGE` | `full` | Tool package or comma-separated union; see [tool packages](TOOLS.md#tool-packages). |
 | `SN_CRED_STORE_ENABLE` | _(unset)_ | Existing `1` configurations continue to use the default native credential store. |
-| `SN_CRED_STORE_DISABLE` | _(unset)_ | Set to `1` to use the ServiceNow SDK credential store. Takes precedence over `SN_CRED_STORE_ENABLE`. |
+| `SN_CRED_STORE_DISABLE` | _(unset)_ | Unset, empty, `0`, or `false` (case-insensitive) selects the bundled store. Any other value selects the ServiceNow SDK store and takes precedence over `SN_CRED_STORE_ENABLE`. |
 | `SN_CRED_STORE` | `auto` | Select the native backend, for example `systemd-creds` or `file`. Set the same value for setup commands and MCP. |
 | `SN_CRED_STORE_PATH` | _(XDG state dir)_ | Override the native credential store path. Set the same value for setup commands and MCP. |
 | `NEX_LOG_LEVEL` | `info` | Diagnostic log level; logs go to stderr. See [debugging](#debugging) for file logging. |

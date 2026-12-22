@@ -80,7 +80,7 @@ Every tool that interacts with a ServiceNow instance should include an optional 
 |---|---|---|
 | `SN_AUTH_ALIAS` | _(none)_ | Default auth alias used when the tool's `instance` parameter is omitted |
 | `SN_CRED_STORE_ENABLE` | _(unset)_ | Existing `1` configurations use the default native store |
-| `SN_CRED_STORE_DISABLE` | _(unset)_ | Hard off switch; wins over `SN_CRED_STORE_ENABLE` |
+| `SN_CRED_STORE_DISABLE` | _(unset)_ | Unset, empty, `0`, or `false` (case-insensitive) selects the native store. Any other value selects the SDK store and takes precedence over `SN_CRED_STORE_ENABLE`. |
 | `SN_CRED_STORE` | `auto` | Credential store backend, for example `systemd-creds` or `file` |
 | `SN_CRED_STORE_PATH` | _(XDG state dir)_ | Override the credential store location |
 | `SN_CRED_STORE_DEBUG` | _(unset)_ | Verbose credential-store diagnostics on stderr |
