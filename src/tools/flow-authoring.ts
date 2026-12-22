@@ -25,7 +25,7 @@ import {
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, fenceData, text } from "../common/tool-text.js";
-import { jsonBlock, redactStructured } from "../common/structured-redaction.js";
+import { jsonBlock, maskFlowChanges, redactStructured } from "../common/structured-redaction.js";
 import {
   QUERY_SAFE_NAME,
   RECORD_IDENTIFIER,
@@ -173,8 +173,15 @@ export function registerCreateFlowTool(server: McpServer): void {
 // ---------------------------------------------------------------- update
 
 function planBlock(result: FlowManifestUpdateResult): string {
-  return jsonBlock({ changes: result.changes, keptSteps: result.keptSteps, keptValues: result.keptValues }, "Planned changes", {
+  // core's change entries for subflow inputs and outputs carry no field type: mask password-typed (or untyped) values first.
+  const changes = maskFlowChanges({
+    changes: result.changes as unknown as Record<string, unknown>[],
+    plan: result.plan,
+    definition: result.definition,
+  });
+  return jsonBlock({ changes: changes.value, keptSteps: result.keptSteps, keptValues: result.keptValues }, "Planned changes", {
     indent: 1,
+    alreadyRedacted: changes.redacted,
     narrower: "a smaller manifest",
   });
 }

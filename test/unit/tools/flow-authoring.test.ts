@@ -27,6 +27,8 @@ class CoreError extends Error { constructor(public code: string, message: string
 
 // The real key classifier and message redactor: redaction of structured results is tested against what core treats as a secret.
 const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js')
+// The real offline planner: the change entries a subflow input update produces are tested in core's own shape.
+const { planFlowUpdate } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowUpdatePlanner.js')
 
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
@@ -580,6 +582,63 @@ describe('structured credential redaction', () => {
     const { text } = await call('export_flow', { flow: F })
     expect(text).not.toContain('v-SYNTH-7')
     expect(text).toContain('1 credential-like value(s)')
+  })
+
+  // A saved subflow with a password2 input under a neutral name; core's change entry for it carries no field type.
+  const subflowDefinition = (pinLabel: string) => ({
+    id: F, name: 'Sub', type: 'subflow', scope: 'global', status: 'draft', outputs: [], actions: [], flowLogics: [], subflows: [], triggerInstances: [],
+    inputs: [
+      { id: R, name: 'pin', label: pinLabel, type: 'password2', type_label: 'Password (2 Way Encrypted)', order: 1, mandatory: false, defaultValue: 'old-SYNTH-10' },
+      { id: V, name: 'count', label: 'Count', type: 'integer', type_label: 'Integer', order: 2, mandatory: false, defaultValue: '3' },
+    ],
+  })
+  const labelOnly = { inputs: [{ name: 'pin', label: 'PIN code' }, { name: 'count', defaultValue: '5' }] }
+  const planned = async (_flow: unknown, m: unknown, options: any) => {
+    const plan = await planFlowUpdate(subflowDefinition('PIN'), m)
+    const base = { flow: { ...flowRow, name: 'Sub' }, unchanged: plan.unchanged, warnings: [], changes: plan.changes, keptSteps: plan.keptSteps, keptValues: plan.keptValues, plan }
+    return options.preview
+      ? { ...base, preview: true, version: null, lock: 'not_acquired' }
+      : { ...base, preview: false, version, lock: 'released', captureContext: context, capture: captured, definition: subflowDefinition('PIN code') }
+  }
+  const checkSubflowInputs = (text: string) => {
+    expect(text).not.toContain('old-SYNTH-10')
+    const doc: any = fenced(text)
+    expect(doc.changes).toEqual([
+      { component: 'input', input: 'pin', before: '[redacted]', after: '[redacted]' },
+      { component: 'input', input: 'count', before: '3', after: '5' },
+    ])
+    expect(text).toContain('2 credential-like value(s)')
+  }
+
+  it('the real planner gives a label-only change of a password input its saved default (the shape this guards)', async () => {
+    const plan = await planFlowUpdate(subflowDefinition('PIN'), labelOnly)
+    expect(plan.changes[0]).toEqual({ component: 'input', input: 'pin', before: 'old-SYNTH-10', after: 'old-SYNTH-10' })
+  })
+
+  it('plan_flow_update never shows the saved default of a password input whose label alone changes', async () => {
+    updater.updateFlowFromManifest.mockImplementation(planned)
+    checkSubflowInputs((await call('plan_flow_update', { flow: F, manifest: labelOnly })).text)
+  })
+
+  it.each([['a preview', { preview: true }], ['a write', { update_set: SET }]] as const)(
+    'update_flow never shows the saved default of a password input whose label alone changes (%s)', async (_what, extra) => {
+      updater.updateFlowFromManifest.mockImplementation(planned)
+      const { text, isError } = await call('update_flow', { flow: F, manifest: labelOnly, ...extra })
+      expect(isError).toBe(false)
+      checkSubflowInputs(text)
+    })
+
+  it('masks a subflow input change whose field type is not known, and keeps a deleted field\'s id', async () => {
+    updater.updateFlowFromManifest.mockResolvedValue({ ...(CASES[1].ok as any), changes: [
+      { component: 'output', input: 'code', before: 'old-SYNTH-11', after: 'new-SYNTH-12' },
+      { component: 'input', input: 'gone', before: R, after: null },
+    ], plan: { patch: { flowId: F, inputs: { delete: [R] } }, reduced: { deleteInputs: ['gone'] } } })
+    const { text } = await call('plan_flow_update', { flow: F, manifest: { deleteInputs: ['gone'] } })
+    expect(text).not.toContain('SYNTH-1')
+    expect(fenced(text).changes).toEqual([
+      { component: 'output', input: 'code', before: '[redacted]', after: '[redacted]' },
+      { component: 'input', input: 'gone', before: R, after: null },
+    ])
   })
 
   it('a cut document says it is incomplete and must not be passed back', async () => {
