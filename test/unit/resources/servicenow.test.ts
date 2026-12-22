@@ -131,12 +131,20 @@ describe('servicenow:// resources', () => {
       expect(JSON.stringify(result)).not.toContain('SUPER-SECRET')
     })
 
-    it('reports the headless client alias even when the local store is unreadable', async () => {
+    it.each([
+      ['STORE_UNAVAILABLE', 'SN_CRED_STORE_PATH'],
+      ['STORE_DECRYPT_FAILED', 'host and user account'],
+      ['STORE_CORRUPT', 'backup'],
+      ['PLAINTEXT_NOT_PERMITTED', 'encrypted backend'],
+    ])('sanitizes %s while reporting the headless client alias', async (code, guidance) => {
       process.env.SN_AUTH_ALIAS = 'machine'
       mockGetClientCredentialAlias.mockReturnValue({
         alias: 'machine', isDefault: false, type: 'oauth', instanceUrl: 'https://dev.service-now.com',
       })
-      mockListAliases.mockRejectedValue(Object.assign(new Error('private payload'), { remediation: 'private path' }))
+      mockListAliases.mockRejectedValue(Object.assign(new Error('private payload'), {
+        code,
+        remediation: 'private path',
+      }))
       const { client } = await connect()
 
       const text = (await client.readResource({ uri: 'servicenow://instances' })).contents[0].text as string
@@ -146,9 +154,22 @@ describe('servicenow:// resources', () => {
       expect(body.clientCredential.alias).toBe('machine')
       expect(body.aliases).toBeNull()
       expect(body.error).toBe('The stored aliases could not be read.')
-      expect(body.remediation).toContain('nex-mcp-auth doctor')
-      expect(text).not.toContain('private')
+      expect(body.errorCode).toBe(code)
+      expect(body.remediation).toContain(guidance)
+      const result = await client.callTool({ name: 'get_auth_status', arguments: {} })
+      expect(result.structuredContent).toEqual(body)
+      expect(JSON.stringify(result)).not.toMatch(/private|doctor/)
       expect(mockResolveCredential).not.toHaveBeenCalled()
+    })
+
+    it('keeps unrecognized error codes private', async () => {
+      mockListAliases.mockRejectedValue(Object.assign(new Error('private payload'), { code: 'private code' }))
+      const { client } = await connect()
+      const result = await client.callTool({ name: 'get_auth_status', arguments: {} })
+
+      expect(result.structuredContent?.errorCode).toBeUndefined()
+      expect(result.structuredContent?.remediation).toContain('nex-mcp-auth backend')
+      expect(JSON.stringify(result)).not.toMatch(/private|doctor/)
     })
 
     it('reports both origins and client precedence for an alias conflict', async () => {

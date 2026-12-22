@@ -19,6 +19,23 @@ export const nativeStoreSupported = typeof getClientCredentialAlias === "functio
 
 type PublicAlias = ReturnType<typeof publicAliasFields>;
 
+const vaultReadRemediation = {
+  STORE_UNAVAILABLE: "Run nex-mcp-auth backend to check local backend support. Verify that the server user " +
+    "can access the configured SN_CRED_STORE_PATH and its directory.",
+  STORE_DECRYPT_FAILED: "Use the backend, host and user account that created the vault, or restore a backup " +
+    "that this environment can decrypt.",
+  STORE_CORRUPT: "Verify SN_CRED_STORE_PATH points to the intended vault. Recover a valid copy from backup " +
+    "before attempting credential changes.",
+  PLAINTEXT_NOT_PERMITTED: "Run nex-mcp-auth backend to check local backend support. Restore access to " +
+    "the encrypted backend, or explicitly select file if you intend to use an unencrypted vault.",
+} as const;
+
+type VaultReadErrorCode = keyof typeof vaultReadRemediation;
+
+function isVaultReadErrorCode(code: unknown): code is VaultReadErrorCode {
+  return typeof code === "string" && Object.hasOwn(vaultReadRemediation, code);
+}
+
 interface AuthStatus {
   defaultAlias: string | null;
   credentialStore: ReturnType<typeof credentialStoreMode>;
@@ -29,6 +46,7 @@ interface AuthStatus {
   aliasConflict?: { alias: string; precedence: "client_credentials"; warning: string };
   note?: string;
   error?: string;
+  errorCode?: VaultReadErrorCode;
   remediation?: string;
 }
 
@@ -94,14 +112,17 @@ export async function readAuthStatus(): Promise<AuthStatus> {
         note: "No aliases are configured. Run nex-mcp-auth add <instance> or nex-mcp-auth import --from now-sdk in a terminal.",
       }),
     };
-  } catch {
+  } catch (error) {
     // Backend exceptions may contain local paths or data from the store.
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
     return {
       ...status,
       ...clientStatus,
       aliases: null,
       error: "The stored aliases could not be read.",
-      remediation: "Run nex-mcp-auth doctor in a terminal with the same credential-store environment.",
+      ...(isVaultReadErrorCode(code)
+        ? { errorCode: code, remediation: vaultReadRemediation[code] }
+        : { remediation: vaultReadRemediation.STORE_UNAVAILABLE }),
     };
   }
 }

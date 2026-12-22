@@ -27,11 +27,15 @@ export async function runAuthDoctor(json: boolean): Promise<number> {
     }
     if (details.note) lines.push(details.note);
     if (setupError) lines.push(setupError);
-    else if (details.error) lines.push(details.error, "Use nex-mcp-auth backend to check local backend support.");
+    else if (details.error) {
+      lines.push(details.errorCode ? `[${details.errorCode}] ${details.error}` : details.error);
+      if (details.remediation) lines.push(details.remediation);
+    }
     if (details.clientCredentialError) lines.push(details.clientCredentialError);
     if (details.aliasConflict) lines.push(details.aliasConflict.warning);
     process.stdout.write(`${lines.join("\n")}\n`);
   }
 
-  return setupError || details.clientCredentialError || (details.error && !details.clientCredential) ? 1 : 0;
+  const selectedAliasDependsOnVault = details.clientCredential?.alias !== details.defaultAlias;
+  return setupError || details.clientCredentialError || (details.error && selectedAliasDependsOnVault) ? 1 : 0;
 }

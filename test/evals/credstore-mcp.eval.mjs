@@ -101,14 +101,17 @@ try {
   const secretFile = join(runDir, "client-secret");
   const clientSecret = "fabricated-client-secret";
   await writeFile(secretFile, clientSecret, { mode: 0o600 });
+  const machineConfig = {
+    SN_CRED_STORE_INSTANCE_URL: "https://fixture.service-now.com",
+    SN_CRED_STORE_CLIENT_ID: "fabricated-client-id",
+  };
   const headless = await connect({
     ...storeEnv,
+    ...machineConfig,
     SN_AUTH_ALIAS: alias,
     SN_CRED_STORE_ENABLE: "1",
     SN_CRED_STORE_DISABLE: "false",
     SN_CRED_STORE_CLIENT_ALIAS: alias,
-    SN_CRED_STORE_INSTANCE_URL: "https://fixture.service-now.com",
-    SN_CRED_STORE_CLIENT_ID: "fabricated-client-id",
     SN_CRED_STORE_CLIENT_SECRET_FILE: secretFile,
   }, keyStore[alias].creds.instanceUrl);
   const headlessStatus = await headless.callTool({ name: "get_auth_status", arguments: {} });
@@ -127,6 +130,8 @@ try {
   await rm(secretFile);
   const rejectedClient = await headless.callTool({ name: "query_table", arguments: { table: "incident", limit: 1 } });
   assert.equal(rejectedClient.isError, true);
+  assert.match(JSON.stringify(rejectedClient), /client secret source/);
+  assert.equal(JSON.stringify(rejectedClient).includes(secretFile), false);
   assert.equal(requests.length, 0, "a failing client identity fell back to the stored basic credentials");
 
   const unshadowed = await headless.callTool({
@@ -157,7 +162,9 @@ try {
   // This is a stored-credential miss for an explicit alias, not the separate
   // no-alias-supplied path. Assert the stable contract across core releases.
   assert.match(failureText, /credential/i);
-  assert.match(failureText, /nex-mcp-auth list/);
+  assert.match(failureText, /nex-mcp-auth add/);
+  assert.match(failureText, /nex-mcp-auth import --from now-sdk/);
+  assert.match(failureText, /SN_CRED_STORE_DISABLE=1/);
   assert.equal(requests.length, requestCount, "an unknown alias fell back to the default ServiceNow instance");
 
   const setupHelp = setup(["--help"]);
@@ -171,6 +178,48 @@ try {
   const nativeReport = JSON.parse(nativeDoctor.stdout);
   assert.equal(nativeReport.source, "sn-credstore");
   assert.equal(nativeReport.nativeSupported, true);
+  const missingClientSecretDoctor = setup(["doctor", "--json"], {
+    ...isolatedEnv, ...storeEnv, ...machineConfig, SN_AUTH_ALIAS: alias, SN_CRED_STORE_CLIENT_ALIAS: alias,
+  });
+  assert.equal(missingClientSecretDoctor.status, 1);
+  const missingClientSecretReport = JSON.parse(missingClientSecretDoctor.stdout);
+  assert.match(missingClientSecretReport.clientCredentialError, /client secret/);
+  assert.equal(missingClientSecretReport.aliasConflict.precedence, "client_credentials");
+  assert.equal(missingClientSecretReport.clientCredential, null);
+  assert.equal(missingClientSecretDoctor.stdout.includes("fabricated-client-id"), false);
+
+  const machineAlias = "fixture-machine";
+  const unreadableEnv = {
+    ...storeEnv,
+    ...machineConfig,
+    SN_CRED_STORE_PATH: runDir, // A directory cannot be read as a vault file.
+    SN_CRED_STORE_CLIENT_ALIAS: machineAlias,
+    SN_CRED_STORE_CLIENT_SECRET: clientSecret,
+  };
+  for (const [defaultAlias, exitCode] of [[undefined, 1], [alias, 1], [machineAlias, 0]]) {
+    const env = { ...isolatedEnv, ...unreadableEnv, ...(defaultAlias && { SN_AUTH_ALIAS: defaultAlias }) };
+    const result = setup(["doctor", "--json"], env);
+    assert.equal(result.status, exitCode, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.aliases, null);
+    assert.equal(report.clientCredential.alias, machineAlias);
+    assert.equal(report.errorCode, "STORE_UNAVAILABLE");
+    assert.match(report.remediation, /SN_CRED_STORE_PATH/);
+    assert.doesNotMatch(result.stdout, /doctor|EISDIR/);
+    assert.equal(result.stdout.includes(runDir), false);
+    assert.equal(result.stdout.includes(clientSecret), false);
+  }
+  const unreadableDoctor = setup(["doctor"], { ...isolatedEnv, ...unreadableEnv, SN_AUTH_ALIAS: alias });
+  assert.equal(unreadableDoctor.status, 1);
+  assert.match(unreadableDoctor.stdout, /\[STORE_UNAVAILABLE\]/);
+  assert.match(unreadableDoctor.stdout, /SN_CRED_STORE_PATH/);
+  const unreadable = await connect({ ...unreadableEnv, SN_AUTH_ALIAS: alias });
+  const unreadableStatus = await unreadable.callTool({ name: "get_auth_status", arguments: {} });
+  assert.equal(unreadableStatus.structuredContent.errorCode, "STORE_UNAVAILABLE");
+  assert.match(unreadableStatus.structuredContent.remediation, /SN_CRED_STORE_PATH/);
+  assert.equal(JSON.stringify(unreadableStatus).includes(runDir), false);
+  assert.equal(JSON.stringify(unreadableStatus).includes(clientSecret), false);
+
   const sdkDoctorEnv = { ...isolatedEnv, SN_CRED_STORE_DISABLE: "1", SN_CRED_STORE_ENABLE: "1" };
   const sdkDoctor = setup(["doctor"], sdkDoctorEnv);
   assert.equal(sdkDoctor.status, 0, sdkDoctor.stderr);

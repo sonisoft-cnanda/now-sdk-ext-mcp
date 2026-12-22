@@ -1,8 +1,5 @@
-import { resolveSessionCredentials } from "@sonisoft/now-sdk-ext-core";
-import {
-  ServiceNowInstance,
-  ServiceNowSettingsInstance,
-} from "@sonisoft/now-sdk-ext-core";
+import * as core from "@sonisoft/now-sdk-ext-core";
+import type { ServiceNowSettingsInstance } from "@sonisoft/now-sdk-ext-core";
 import { getLogger } from "./logging.js";
 import { credentialStoreMode } from "./auth-config.js";
 
@@ -10,7 +7,7 @@ const log = getLogger("connection");
 
 /** Cached instance with creation timestamp for TTL expiry. */
 interface CacheEntry {
-  instance: ServiceNowInstance;
+  instance: core.ServiceNowInstance;
   createdAt: number;
 }
 
@@ -64,6 +61,26 @@ function resolveAlias(authAlias?: string): string {
   return resolved;
 }
 
+async function resolveMcpCredentials(alias: string) {
+  try {
+    return await core.resolveSessionCredentials(alias);
+  } catch (error) {
+    if (!error || typeof error !== "object" || !("code" in error) ||
+        error.code !== "NEX_AUTH_ALIAS_NOT_FOUND") throw error;
+
+    const guidance = credentialStoreMode() === "sdk"
+      ? "Check the ServiceNow SDK store with `now-sdk auth --list` or add the alias with " +
+        "`now-sdk auth --add <instance> --alias <alias>`. If an older SDK stored it in the OS keyring, " +
+        "run from a session that can unlock it."
+      : "Use `nex-mcp-auth list` to check the bundled store or `nex-mcp-auth add <instance> --alias <alias>` to add it. " +
+        "To reuse ServiceNow SDK aliases, run `nex-mcp-auth import --from now-sdk` from a session that can read " +
+        "the SDK store. Use `--from keyring` for SDK 4.13 and earlier. To keep using the SDK store directly, set " +
+        "`SN_CRED_STORE_DISABLE=1` in the MCP server environment.";
+    const remediation = `No credentials found for auth alias ${JSON.stringify(alias)}. ${guidance}`;
+    throw new core.SessionAuthError(error.code, remediation);
+  }
+}
+
 /**
  * Returns a ServiceNowInstance using the configured credential provider in core.
  *
@@ -78,7 +95,7 @@ function resolveAlias(authAlias?: string): string {
 export async function getServiceNowInstance(
   authAlias?: string,
   options?: ConnectionOptions
-): Promise<ServiceNowInstance> {
+): Promise<core.ServiceNowInstance> {
   const resolvedAlias = resolveAlias(authAlias);
   const key = cacheKey(resolvedAlias, options);
 
@@ -93,24 +110,16 @@ export async function getServiceNowInstance(
     instanceCache.delete(key);
   }
 
-  const credential = await resolveSessionCredentials(resolvedAlias);
-  if (!credential) {
-    throw new Error(
-      `No credentials found for auth alias "${resolvedAlias}". ` +
-        (credentialStoreMode() === "sdk"
-          ? 'Check the alias in the ServiceNow SDK credential store with "now-sdk auth --list".'
-          : 'Use get_auth_status to see configured aliases. Run "nex-mcp-auth add <instance>" in a terminal to add one.')
-    );
-  }
+  const credential = await resolveMcpCredentials(resolvedAlias);
 
   const snSettings: ServiceNowSettingsInstance = {
     alias: resolvedAlias,
     credential,
-    credentialProvider: () => resolveSessionCredentials(resolvedAlias),
+    credentialProvider: () => resolveMcpCredentials(resolvedAlias),
     ...(options?.elevatedRoles?.length ? { elevatedRoles: [...options.elevatedRoles] } : {}),
   };
 
-  const instance = new ServiceNowInstance(snSettings);
+  const instance = new core.ServiceNowInstance(snSettings);
   if (options?.elevatedRoles?.length) {
     // An audit trail of elevated connections: the session stays elevated on the instance until its idle timeout.
     log.info("Created an elevated connection; it elevates at each login", { alias: resolvedAlias, roles: [...options.elevatedRoles] });
@@ -175,7 +184,7 @@ export function isRetryableResponse(
  */
 export async function withConnectionRetry<T>(
   authAlias: string | undefined,
-  operation: (instance: ServiceNowInstance) => Promise<T>,
+  operation: (instance: core.ServiceNowInstance) => Promise<T>,
   options?: ConnectionOptions
 ): Promise<T> {
   const snInstance = await getServiceNowInstance(authAlias, options);
