@@ -4084,23 +4084,25 @@ Starting and stepping need `execute` as well as `write`; breakpoints and cancel 
 
 Create, change, export, publish, diagnose, copy and delete Flow Designer flows through the calls Flow Designer itself makes (its GraphQL save under the edit lock, and its ProcessFlow routes), never by writing `sys_hub_*` rows. Every write is read back, gets a version row, and its update-set capture is checked. Results lead with the verified facts: what was written, what was read back, the edit lock's state and the capture status. A capture status other than `captured` is a **warning** with the next step (`inspect_update_set`), not an error.
 
-- **Update sets.** Writes need an In progress update set as your current set; a Default or closed set is refused before anything is written. No tool switches it. `update_set` (optional on create, update, publish and copy) is the set you expect: the call is refused, writing nothing, when it is not your current one.
-- **Previews.** `create_flow` has `dry_run`; `update_flow` has `plan_flow_update` (read-only, in the `readonly` package) and `preview`; `set_flow_settings` previews unless `confirm: true`.
+- **Update sets.** Writes need an In progress update set as your current set; a Default or closed set is refused before anything is written. No tool switches it. `update_set` is the set you expect: the call is refused, writing nothing, when it is not your current one (`get_current_update_set` shows it). It is **required** on `create_flow`, `publish_flow` and `update_flow` (unless `preview`), and optional on `copy_flow_verified`.
+- **Previews.** `create_flow` has `dry_run`; `update_flow` has `plan_flow_update` (read-only, in the `readonly` package: the one a read-only session can call) and `preview`; `set_flow_settings` previews unless `confirm: true`.
 - **Published flows.** `update_flow` refuses a published or active flow unless `allow_published: true`, which edits only its working definition and proves the running state unchanged. What runs changes at the next `publish_flow`.
 - **Never replayed.** Writes are not retried after a transport error. Policy refusals are reported as `refused by policy`.
-- Flows are named by sys_id. Instance content (manifests, definitions, check details, run data) is returned fenced as data, redacted and cut at 80,000 characters.
+- Flows are named by sys_id. Instance content (manifests, definitions, check details, run data) is returned fenced as data, redacted and cut at 80,000 characters. JSON documents are redacted by key before they are serialized, so they stay valid JSON: a value under a credential-like key, or beside a credential-like `name` (an input named `password`), becomes `"[redacted]"`, and the result says how many. A redacted or cut document must not be passed back to a write tool as it is.
+- **Query-safe identifiers.** Values that core sends as an exact-match query term are checked before anything is sent: `explain_flow_run`'s `record` is a sys_id or a record number (letters, digits, `-`, `_`, `.`), a copy's `name` and a manifest's lookup names (flow name, trigger type/template/table, action and subflow types, stage set) may not contain `^`, control characters or `javascript:`.
+- **Unknown outcomes.** A test run or publish whose request was sent but got no usable answer is reported as an unknown outcome (check the runs or the flow before retrying), never as "nothing ran".
 
 | Tool | Does | Needs |
 |------|------|-------|
-| `create_flow` | Create a draft flow or subflow from a manifest (`manifest`; `dry_run`; `update_set`). Everything is resolved before the first write; a failed create says what happened to the draft. | write |
+| `create_flow` | Create a draft flow or subflow from a manifest (`manifest`, `update_set`; `dry_run`). Everything is resolved before the first write; a failed create says what happened to the draft. | write |
 | `plan_flow_update` | What `update_flow` would change (`flow`, `manifest`, `allow_published`): changes before and after, steps and values a whole manifest leaves out (kept, never deleted). Nothing locked or written. | read |
 | `update_flow` | Apply a partial manifest or an edited export (`flow`, `manifest`, `allow_published`, `preview`, `update_set`) under the edit lock; read-back proves only the requested parts changed. | write |
 | `export_flow` | A flow as a manifest create and update take (`for_create`, `action_type_by`, `scope`), with what cannot be replayed listed. | read |
 | `publish_flow` | Activate a flow or subflow (`flow`, `update_set`). **It then runs on its trigger.** Read back: active, master snapshot, publish version; capture. | execute, write |
-| `activate_flow_actions` | Publish custom actions through the activation endpoint (`action_sys_ids`, 1–20; `allow_script_fallback`). Per-action outcomes as answered. | execute, write |
+| `activate_flow_actions` | Publish custom actions through the activation endpoint (`action_sys_ids`, 1–20; `allow_script_fallback`, a background script, which needs execute). Per-action outcomes as answered. | execute, write |
 | `get_flow_health` | Can the flow run: published, engine version, active, one stored trigger with a table, a non-empty condition; plus the stored trigger. | read |
 | `check_flow_publish_readiness` | Can this instance publish flows at all (the activation API and operation exist). | read |
-| `explain_flow_run` | Why a flow did or did not run for a record (`flow`, `record_table`, `record` as sys_id or number, `context_limit` 1–50): state, table coverage, the condition tested now, runs found; verdict and reasons. | read |
+| `explain_flow_run` | Why a flow did or did not run for a record (`flow`, `record_table`, `record` as sys_id or record number, `context_limit` 1–50): state, table coverage, the condition tested now, runs found; verdict and reasons. | read |
 | `list_flow_executions` | Runs newest first (`flow`, `source_record`, `active_only`, `limit` 1–100). | read |
 | `get_flow_execution_report` | One run (`context_id`): state, whether it ran the latest snapshot, step data kept, failed steps. | read |
 | `test_flow_with_record` | Test-run a record-triggered flow against one record (`record_sys_id`, `wait`, `timeout_seconds` 1–600, `payload_shape`). **Runs for real.** | execute, write |
@@ -4108,14 +4110,14 @@ Create, change, export, publish, diagnose, copy and delete Flow Designer flows t
 | `get_flow_settings` | Reporting and logging levels of a flow, subflow or action (`sys_id`, `kind`). | read |
 | `set_flow_settings` | Set `reporting` (OFF, BASIC, FULL, TRACE) and/or `logging` (DEBUG, INFO, WARN, ERROR); preview unless `confirm: true`; read back. Capture not claimed. | write |
 | `copy_flow_verified` | Copy a flow and prove it: saved, Save version, lock released, captured, source unchanged (`source_flow`, `name`, `target_scope`, `update_set`). | write |
-| `delete_flow` | **Permanently delete** a flow (`flow`, `confirm` = `flow`, `allow_active`, `keep_snapshots`), proven gone, with owned-row counts before and after. | write |
+| `delete_flow` | **Permanently delete** a flow (`flow`, `confirm` = `flow`, `allow_active`, `keep_snapshots`), proven gone, with owned-row counts before and after. Refused when another user has it open; your own edit session is released first. | write |
 | `get_flow_edit_lock_status` | Who holds Flow Designer's edit lock: nobody, you, or another user. | read |
 | `release_flow_edit_lock` | Release your own edit lock (`flow`, `confirm` = `flow`); another user's is never touched. | write |
 
 ### Example: create, check, publish
 
 ```json
-{ "name": "create_flow", "arguments": { "manifest": {
+{ "name": "create_flow", "arguments": { "update_set": "<sys_id of your current update set>", "manifest": {
   "name": "P1 incident note", "scope": "global",
   "trigger": { "type": "record_create", "table": "incident", "condition": "priority=1" },
   "actions": [ { "order": 1, "type": "Log", "inputs": { "log_level": "info", "log_message": "P1 {{Created_1.current.number}}" } } ]
@@ -4133,11 +4135,11 @@ Custom Flow Designer actions (`sys_hub_action_type_definition`) authored as one 
 | Tool | Does | Needs |
 |------|------|-------|
 | `list_flow_action_step_types` | Live step types for a `scope` (`global` or a sys_scope sys_id); `view` summary or full schemas. | read |
-| `get_flow_action_definition` | The full definition document `update_flow_action` takes (`sys_id`, `scope`). | read |
+| `get_flow_action_definition` | The full definition document `update_flow_action` takes (`sys_id`, `scope`). Credential-like values come back as `"[redacted]"` (the result says so): fill them in before passing the document back. | read |
 | `validate_flow_action_definition` | Structural check of a `definition` (optional `sys_id`, `scope`), without contacting the instance. | read |
 | `create_flow_action` | Create from a full `definition` in a `scope` (`update_set`); saved once, read back, capture checked. A failure after the record exists names it. | execute, write |
 | `update_flow_action` | Replace with a full document from `get_flow_action_definition`, changed (`sys_id`, `definition`, `update_set`). | execute, write |
-| `test_flow_action` | Test-run with `inputs` (`wait`, `timeout_seconds` 1–600); returns real outputs. **Runs for real.** | execute, write |
+| `test_flow_action` | Test-run with `inputs` (`wait`, `timeout_seconds` 1–600); returns real outputs, credential-like ones redacted. **Runs for real.** A dispatch that got no usable answer is an unknown outcome: check recent runs before retrying. | execute, write |
 | `delete_flow_action` | **Permanently delete** (`sys_id`, `confirm` = `sys_id`), proven gone, with step instances still pointing at it. | write |
 
 ---

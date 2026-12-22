@@ -13,6 +13,7 @@ import {
   FlowRemover,
   FlowSafeEdit,
   FlowWhy,
+  redactMessage,
   toCreateManifest,
   type CreateFlowFromManifestResult,
   type FlowCheck,
@@ -23,8 +24,11 @@ import {
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
+import { clean, cleanMessage, dataBlock, fenceData, text } from "../common/tool-text.js";
+import { jsonBlock, redactStructured } from "../common/structured-redaction.js";
 import {
+  QUERY_SAFE_NAME,
+  RECORD_IDENTIFIER,
   SCOPE_ID,
   SYS_ID,
   captureLines,
@@ -33,7 +37,9 @@ import {
   failureFor,
   flowParam,
   jsonObject,
+  manifestQueryProblem,
   updateSetParam,
+  updateSetRequiredParam,
 } from "../common/flow-authoring-text.js";
 import { instanceParam } from "./working-set.js";
 
@@ -62,6 +68,12 @@ const manifestParam = jsonObject(
 
 function versionLine(version: FlowVersionRecord | null | undefined): string[] {
   return version ? [`Version: ${clean(version.type)} ${clean(version.sysId)} (read back from sys_hub_flow_version).`] : [];
+}
+
+/** A manifest whose lookup names could run a script or widen a query: refused before connecting. */
+function manifestRefusal(tool: string, manifest: Record<string, unknown>) {
+  const problem = manifestQueryProblem(manifest);
+  return problem ? failure([`Error (${tool}): invalid_input: the manifest's ${problem}. Nothing was sent.`]) : undefined;
 }
 
 function warningLines(warnings: string[] | undefined): string[] {
@@ -103,15 +115,18 @@ export function registerCreateFlowTool(server: McpServer): void {
         "Designer saves it. Everything is resolved before the first write (trigger, action types, subflows, data pills), so a " +
         "bad manifest writes nothing. Then: one draft, one content save, read back and verified, an Autosave version, the " +
         "edit lock released, and update-set capture checked. The draft does not run until publish_flow. Preview with " +
-        `dry_run: true (plans and reads, writes nothing). ${NEVER_SWITCHES} A Default or closed update set is refused.`,
+        `dry_run: true (plans and reads, writes nothing). update_set is required: the sys_id of your current update set ` +
+        `(get_current_update_set), checked before anything is written. ${NEVER_SWITCHES} A Default or closed update set is refused.`,
       inputSchema: {
         instance: instanceParam,
         manifest: manifestParam,
         dry_run: z.boolean().optional().describe("Plan everything, write nothing. Default false."),
-        update_set: updateSetParam,
+        update_set: updateSetRequiredParam,
       },
     },
     async ({ instance, manifest, dry_run, update_set }) => {
+      const refusal = manifestRefusal("create_flow", manifest);
+      if (refusal) return refusal;
       try {
         const out = await withConnectionRetry<Guarded<CreateFlowFromManifestResult>>(
           instance,
@@ -132,7 +147,9 @@ export function registerCreateFlowTool(server: McpServer): void {
               `${plan?.trigger ? `, trigger ${clean(plan.trigger.definition.name)}` : ""}.`,
             ...warningLines(plan?.warnings),
             "Create it by calling again without dry_run.",
-            dataBlock(JSON.stringify({ steps: plan?.steps, trigger: plan?.trigger && { name: plan.trigger.definition.name, condition: plan.trigger.condition } }), "Creation plan", "fewer steps"),
+            jsonBlock({ steps: plan?.steps, trigger: plan?.trigger && { name: plan.trigger.definition.name, condition: plan.trigger.condition } }, "Creation plan", {
+              narrower: "a manifest with fewer steps",
+            }),
           ]);
         }
         return text([
@@ -142,11 +159,9 @@ export function registerCreateFlowTool(server: McpServer): void {
           `Edit lock: ${clean(result.editLock?.status ?? "unknown")}.`,
           ...captureLines(result.capture, result.captureContext),
           ...warningLines(result.warnings),
-          dataBlock(
-            JSON.stringify({ flowSysId: result.flowSysId, trigger: result.trigger, steps: result.steps, version: result.version }),
-            "Created flow",
-            "export_flow for the whole manifest"
-          ),
+          jsonBlock({ flowSysId: result.flowSysId, trigger: result.trigger, steps: result.steps, version: result.version }, "Created flow", {
+            narrower: "export_flow for the whole manifest",
+          }),
         ]);
       } catch (error) {
         return failureFor("create_flow", error, { mayHaveWritten: dry_run !== true });
@@ -158,11 +173,10 @@ export function registerCreateFlowTool(server: McpServer): void {
 // ---------------------------------------------------------------- update
 
 function planBlock(result: FlowManifestUpdateResult): string {
-  return dataBlock(
-    JSON.stringify({ changes: result.changes, keptSteps: result.keptSteps, keptValues: result.keptValues }, null, 1),
-    "Planned changes",
-    "a smaller manifest"
-  );
+  return jsonBlock({ changes: result.changes, keptSteps: result.keptSteps, keptValues: result.keptValues }, "Planned changes", {
+    indent: 1,
+    narrower: "a smaller manifest",
+  });
 }
 
 const updateDescriptionCommon =
@@ -190,6 +204,8 @@ export function registerPlanFlowUpdateTool(server: McpServer): void {
       },
     },
     async ({ instance, flow, manifest, allow_published }) => {
+      const refusal = manifestRefusal("plan_flow_update", manifest);
+      if (refusal) return refusal;
       try {
         const result = await withConnectionRetry(instance, (sn) =>
           new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, { preview: true, allowPublished: allow_published === true })
@@ -217,8 +233,9 @@ export function registerUpdateFlowTool(server: McpServer): void {
       description:
         `Change an existing flow from a manifest, under Flow Designer's edit lock, and prove by read-back that only the ` +
         `requested parts changed; then an Autosave version, the lock released, and update-set capture checked. Preview first ` +
-        `with plan_flow_update (or preview: true here). ${updateDescriptionCommon} Never publishes, retries or rolls back. ` +
-        NEVER_SWITCHES,
+        `with plan_flow_update, the read-only tool (a read-only session cannot call update_flow at all, even to preview). ` +
+        `${updateDescriptionCommon} update_set is required unless preview: the sys_id of your current update set ` +
+        `(get_current_update_set). Never publishes, retries or rolls back. ${NEVER_SWITCHES}`,
       inputSchema: {
         instance: instanceParam,
         flow: flowParam,
@@ -227,11 +244,26 @@ export function registerUpdateFlowTool(server: McpServer): void {
           .boolean()
           .optional()
           .describe("Edit a published or active flow's working definition (the published snapshot keeps running). Default false."),
-        preview: z.boolean().optional().describe("Return the plan without locking or writing, as plan_flow_update does. Default false."),
-        update_set: updateSetParam,
+        preview: z
+          .boolean()
+          .optional()
+          .describe("Return the plan without locking or writing. Default false. Read-only callers use plan_flow_update instead."),
+        update_set: updateSetParam.describe(
+          "Required unless preview: the sys_id of the update set this change must be captured in (get_current_update_set). " +
+            "Refused before anything is written when it is not your current update set. This tool never switches it: " +
+            "select one first with set_current_update_set."
+        ),
       },
     },
     async ({ instance, flow, manifest, allow_published, preview, update_set }) => {
+      if (!preview && !update_set) {
+        return failure([
+          "Error (update_flow): give update_set, the sys_id of your current update set (get_current_update_set), so the " +
+            "change is checked against it before anything is written. Nothing was sent.",
+        ]);
+      }
+      const refusal = manifestRefusal("update_flow", manifest);
+      if (refusal) return refusal;
       try {
         const out = await withConnectionRetry<Guarded<FlowManifestUpdateResult>>(
           instance,
@@ -320,7 +352,11 @@ export function registerExportFlowTool(server: McpServer): void {
           `Exported ${clean(result.flow?.type ?? "flow")} ${clean(result.flow?.name)} (${clean(result.flow?.sysId)}) from ` +
             `${result.source === "version_payload" ? "its newest version row (the definition read failed)" : "its saved definition"}: ` +
             `${result.unsupported.length} unsupported construct(s), ${result.warnings.length} warning(s). Read-only.`,
-          dataBlock(JSON.stringify({ manifest, unsupported: result.unsupported, warnings: result.warnings }, null, 1), "Flow manifest", "one flow at a time"),
+          jsonBlock({ manifest, unsupported: result.unsupported, warnings: result.warnings }, "Flow manifest", {
+            indent: 1,
+            passBackTo: for_create ? "create_flow" : "update_flow",
+            narrower: "export one flow at a time and edit it in parts with plan_flow_update",
+          }),
         ]);
       } catch (error) {
         return failureFor("export_flow", error);
@@ -342,8 +378,8 @@ export function registerPublishFlowTool(server: McpServer): void {
         "running on its trigger: every matching record from now on runs it, with its real effects. Only when the user asked. " +
         "Check it first with get_flow_health and test it with test_flow_with_record. Proven by read-back: active, its master " +
         "snapshot and a publish version row; then update-set capture. Never retried: an unanswered publish may have happened. " +
-        NEVER_SWITCHES,
-      inputSchema: { instance: instanceParam, flow: flowParam, update_set: updateSetParam },
+        `update_set is required: the sys_id of your current update set (get_current_update_set). ${NEVER_SWITCHES}`,
+      inputSchema: { instance: instanceParam, flow: flowParam, update_set: updateSetRequiredParam },
     },
     async ({ instance, flow, update_set }) => {
       try {
@@ -383,14 +419,16 @@ export function registerActivateFlowActionsTool(server: McpServer): void {
       description:
         "Publish custom Flow Designer actions in one call through the instance's flow activation endpoint " +
         "(check_flow_publish_readiness shows whether it exists). Flows that use them then run their new definition. Each " +
-        "action's outcome is the instance's answer, not a read-back. Publish flows with publish_flow instead. Only when the user asked.",
+        "action's outcome is the instance's answer, not a read-back. Publish flows with publish_flow instead. Only when the user asked. " +
+        "allow_script_fallback publishes through a background script, which needs execute permission: a session that denies " +
+        "execute refuses it.",
       inputSchema: {
         instance: instanceParam,
         action_sys_ids: z.array(z.string().regex(SYS_ID)).min(1).max(20).describe("sys_hub_action_type_definition sys_ids."),
         allow_script_fallback: z
           .boolean()
           .optional()
-          .describe("When the endpoint does not exist, publish through a background script instead. Default false."),
+          .describe("When the endpoint does not exist, publish through a background script instead (needs execute). Default false."),
       },
     },
     async ({ instance, action_sys_ids, allow_script_fallback }) => {
@@ -443,7 +481,11 @@ export function registerGetFlowHealthTool(server: McpServer): void {
         });
         return text([
           `${clean(status.flow.type)} ${clean(status.flow.name)} (${clean(status.flow.sysId)}): ${status.ok ? "can run" : "CANNOT run as it is"}.`,
-          dataBlock(`${checkLines(status.checks)}\nStored trigger: ${JSON.stringify(trigger)}`, "Flow health", "one flow at a time"),
+          fenceData(
+            `${redactMessage(checkLines(status.checks))}\nStored trigger: ${JSON.stringify(redactStructured(trigger).value)}`,
+            "Flow health",
+            "ask for one flow at a time"
+          ),
         ]);
       } catch (error) {
         return failureFor("get_flow_health", error);
@@ -491,11 +533,21 @@ export function registerExplainFlowRunTool(server: McpServer): void {
         instance: instanceParam,
         flow: flowParam,
         record_table: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,159}$/, "a table name").describe("The record's table, e.g. incident."),
-        record: z.string().regex(/^[^^\r\n]{1,80}$/, "a sys_id or number, without ^ or line breaks").describe("The record's sys_id, or its number (e.g. INC0010001)."),
+        record: z
+          .string()
+          .regex(RECORD_IDENTIFIER, "a 32-character sys_id or a record number: letters, digits, '-', '_' and '.' only")
+          .describe(
+            "The record's sys_id, or its number (e.g. INC0010001): letters, digits, '-', '_' and '.' only. For a record " +
+              "known only by a name with spaces or other characters, find its sys_id first (query_table)."
+          ),
         context_limit: z.number().int().min(1).max(50).optional().describe("Newest runs to list. Default 10."),
       },
     },
     async ({ instance, flow, record_table, record, context_limit }) => {
+      // The schema already refuses it; checked again so no path can reach the instance with a query-capable value.
+      if (!RECORD_IDENTIFIER.test(record)) {
+        return failure(["Error (explain_flow_run): invalid_input: record must be a sys_id or a record number (letters, digits, '-', '_', '.'). Nothing was sent."]);
+      }
       try {
         const r = await withConnectionRetry(instance, (sn) =>
           new FlowWhy(sn).explain({ flow, recordTable: record_table, record, ...(context_limit ? { contextLimit: context_limit } : {}) })
@@ -503,23 +555,19 @@ export function registerExplainFlowRunTool(server: McpServer): void {
         return text([
           `Verdict: ${r.verdict} for ${clean(r.record.table)} ${clean(r.record.sysId)}, flow ${clean(r.flow.name)} (${clean(r.flow.sysId)}); ` +
             `${r.executions.count} run(s) found for the record.`,
-          dataBlock(
-            JSON.stringify(
-              {
-                reasons: r.reasons,
-                state: r.state,
-                trigger: r.trigger && { type: r.trigger.type, table: r.trigger.table, condition: r.trigger.condition, operations: r.trigger.operations },
-                tableCoverage: r.tableCoverage,
-                condition: r.condition,
-                referenceComparisons: r.referenceComparisons,
-                executions: r.executions,
-                interpretation: r.interpretation,
-              },
-              null,
-              1
-            ),
+          jsonBlock(
+            {
+              reasons: r.reasons,
+              state: r.state,
+              trigger: r.trigger && { type: r.trigger.type, table: r.trigger.table, condition: r.trigger.condition, operations: r.trigger.operations },
+              tableCoverage: r.tableCoverage,
+              condition: r.condition,
+              referenceComparisons: r.referenceComparisons,
+              executions: r.executions,
+              interpretation: r.interpretation,
+            },
             "Flow run explanation",
-            "a lower context_limit"
+            { indent: 1, narrower: "a lower context_limit" }
           ),
         ]);
       } catch (error) {
@@ -591,7 +639,10 @@ export function registerGetFlowExecutionReportTool(server: McpServer): void {
         return text([
           `Run ${clean(e.sysId)} of ${clean(e.name)}: ${clean(e.state)}, ${r.failedSteps?.length ?? 0} failed step(s); ` +
             `latest snapshot: ${r.version?.isLatest ?? "unknown"}; reporting ${clean(r.stepData?.reporting ?? "unknown")}.`,
-          dataBlock(JSON.stringify({ execution: e, version: r.version, stepData: r.stepData, failedSteps: r.failedSteps, log: r.log }, null, 1), "Flow run report", "none"),
+          jsonBlock({ execution: e, version: r.version, stepData: r.stepData, failedSteps: r.failedSteps, log: r.log }, "Flow run report", {
+            indent: 1,
+            narrower: "get_flow_execution_details or get_flow_logs for parts of the run",
+          }),
         ]);
       } catch (error) {
         return failureFor("get_flow_execution_report", error);
@@ -613,7 +664,12 @@ const testTimeoutParam = z
 
 function testOutcome(tool: string, r: FlowTestOutcome) {
   if (!r.success) {
-    const sent = r.dispatched ? "It was dispatched and may have started: check list_flow_executions." : "Nothing ran.";
+    // Only core's explicit `dispatched: false` (set before the request is sent) proves nothing ran.
+    const sent =
+      r.dispatched === false
+        ? "It was not dispatched: nothing ran."
+        : "Outcome unknown: the test request was sent and may have started a run that changes records. Check " +
+          "list_flow_executions (and the records the flow touches) before retrying.";
     return failure([`Error (${tool}): ${cleanMessage(r.errorMessage ?? "")}`, ...(r.contextId ? [`Context: ${clean(r.contextId)}`] : []), sent]);
   }
   const ex = r.execution;
@@ -626,7 +682,7 @@ function testOutcome(tool: string, r: FlowTestOutcome) {
     ...(r.timedOut ? ["The wait ended before the run did; it was not cancelled. Check it with get_flow_context_status."] : []),
     ...(r.passed === false && r.contextId ? [`See which step failed with get_flow_execution_report on ${clean(r.contextId)}.`] : []),
   ];
-  if (r.outputs) lines.push(dataBlock(JSON.stringify(r.outputs), "Subflow outputs", "none"));
+  if (r.outputs) lines.push(jsonBlock(r.outputs, "Subflow outputs", { narrower: "read the run's values with get_flow_execution_details" }));
   return { ...text(lines), ...(r.passed === false ? { isError: true } : {}) };
 }
 
@@ -803,7 +859,12 @@ export function registerCopyFlowVerifiedTool(server: McpServer): void {
       inputSchema: {
         instance: instanceParam,
         source_flow: flowParam.describe("The flow to copy (sys_hub_flow sys_id). It is not changed."),
-        name: z.string().min(1).max(100).regex(/^[^^\p{Cc}]+$/u, "no ^ or control characters").describe("The copy's name, unused in the target scope."),
+        name: z
+          .string()
+          .min(1)
+          .max(100)
+          .regex(QUERY_SAFE_NAME, "no ^, control characters or javascript:")
+          .describe("The copy's name, unused in the target scope. No ^, control characters or javascript:."),
         target_scope: z.string().regex(SCOPE_ID).optional().describe("global or a sys_scope sys_id. Default the source's scope."),
         update_set: updateSetParam,
       },
@@ -845,8 +906,9 @@ export function registerDeleteFlowTool(server: McpServer): void {
       title: "Delete Flow",
       description:
         "IMPORTANT: PERMANENTLY DELETES a flow or subflow, and by default the snapshot rows the platform leaves behind, then " +
-        "proves it is gone and counts what it owned before and after. An active flow is refused unless allow_active: true; a " +
-        "flow someone has open in Flow Designer is refused. The platform records the delete in your current update set as a " +
+        "proves it is gone and counts what it owned before and after. An active flow is refused unless allow_active: true. " +
+        "It is refused when ANOTHER user has the flow open in Flow Designer; your own edit session on it (an open tab of " +
+        "yours, or one left behind) is released first, and that tab's next save fails. The platform records the delete in your current update set as a " +
         "DELETE row (the set is named, not verified, and never switched by this tool). Only when the user asked. Preview what " +
         "it is first with get_flow_health or get_flow_definition.",
       inputSchema: {

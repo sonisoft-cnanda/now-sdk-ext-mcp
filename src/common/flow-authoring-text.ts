@@ -16,14 +16,68 @@ export const flowParam = z
   .regex(SYS_ID, "a 32-character sys_id")
   .describe("The flow's or subflow's sys_hub_flow sys_id (get_flow_definition, list_flow_executions or query_table on sys_hub_flow find it).");
 
+/**
+ * A record identifier that goes into an encoded query (`number=<value>`, `name=<value>`): a sys_id or a literal record
+ * number. Letters, digits, `-`, `_` and `.` only, so it can carry no query operator (`^`, `=`), no whitespace, and no
+ * `javascript:` prefix (a colon is not allowed): the platform evaluates a `javascript:` query value as a script, which
+ * would make a read tool run code. Checked here, before anything is sent, whatever core checks itself.
+ */
+export const RECORD_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+
+const updateSetText =
+  "Refused before anything is written when it is not your current update set (get_current_update_set shows it). " +
+  "This tool never switches the update set: select one first with set_current_update_set.";
+
+/** For the writes whose capture matters most (create, update, publish): the caller names the set it expects. */
+export const updateSetRequiredParam = z
+  .string()
+  .regex(SYS_ID, "a 32-character sys_id")
+  .describe(`Required: the sys_id of the update set this change must be captured in. ${updateSetText}`);
+
 export const updateSetParam = z
   .string()
   .regex(SYS_ID, "a 32-character sys_id")
   .optional()
-  .describe(
-    "The update set you expect this change to be captured in. Refused before anything is written when it is not your " +
-      "current update set. This tool never switches the update set: select one first with set_current_update_set."
-  );
+  .describe(`The update set you expect this change to be captured in. ${updateSetText}`);
+
+const SCRIPT_VALUE = /javascript\s*:/i;
+const QUERY_BREAK = /[\^\p{Cc}]/u;
+
+/**
+ * Manifest values that core looks up by exact name, i.e. sends as a `name=<value>` (or `type=`, `table=`) query
+ * term: the flow name and scope, the trigger type, template and table, action and subflow types, and the stage set.
+ * Returns the first problem, or undefined. A `javascript:` value is refused (the platform evaluates it as a script,
+ * so a lookup, even a dry run's, would run code), and so is `^` or a control character (a wider query). Checked
+ * before anything is sent, whatever core checks itself. Step inputs and conditions are the flow's content, not
+ * lookups, and are not affected.
+ */
+export function manifestQueryProblem(manifest: Record<string, unknown>): string | undefined {
+  const obj = (v: unknown): Record<string, unknown> | undefined =>
+    typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.map(obj).filter((x): x is Record<string, unknown> => !!x) : []);
+  const lookups: Array<[string, unknown]> = [
+    ["name", manifest.name],
+    ["scope", manifest.scope],
+    ["stageTemplate", manifest.stageTemplate],
+    ["stageSet", manifest.stageSet],
+  ];
+  const trigger = obj(manifest.trigger);
+  if (trigger) lookups.push(["trigger.type", trigger.type], ["trigger.template", trigger.template], ["trigger.table", trigger.table]);
+  list(manifest.actions).forEach((a, i) => lookups.push([`actions[${i}].type`, a.type]));
+  list(obj(manifest.errorHandling)?.actions).forEach((a, i) => lookups.push([`errorHandling.actions[${i}].type`, a.type]));
+  for (const key of ["subflows", "subFlows"]) {
+    list(manifest[key]).forEach((s, i) => lookups.push([`${key}[${i}].subflow`, s.subflow], [`${key}[${i}].subflowSysId`, s.subflowSysId]));
+  }
+  for (const [path, value] of lookups) {
+    if (typeof value !== "string") continue;
+    if (SCRIPT_VALUE.test(value)) return `${path} contains javascript:, which the platform would run as a script when it is looked up`;
+    if (QUERY_BREAK.test(value)) return `${path} contains ^ or a control character, which would widen the lookup query`;
+  }
+  return undefined;
+}
+
+/** A display name sent as an exact `name=` query value: no `^`, control characters, or `javascript:`. */
+export const QUERY_SAFE_NAME = /^(?![\s\S]*javascript\s*:)[^^\p{Cc}]+$/iu;
 
 const PROTOTYPE_KEYS = ["__proto__", "constructor", "prototype"];
 
@@ -58,15 +112,17 @@ const REMEDIATION: Record<string, string> = {
   record_unreadable: "The flow record could not be read. Retry once; then check access to sys_hub_flow.",
   scope_unknown: "The record names no usable application scope.",
   scope_mismatch: "The definition belongs to another application scope than the record says.",
-  capture_context_refused: "The update set could not be proven. Select an In progress update set (create_update_set, set_current_update_set) and retry.",
-  default_update_set: "Your current update set is a Default set (or none). Select an In progress set with set_current_update_set, then retry.",
-  update_set_closed: "Your current update set is not In progress. Select an In progress set with set_current_update_set, then retry.",
+  capture_context_refused:
+    "The update set could not be proven, so nothing was written. Select an In progress update set (create_update_set, set_current_update_set) and retry.",
+  default_update_set: "Your current update set is a Default set (or none); nothing was written. Select an In progress set with set_current_update_set, then retry.",
+  update_set_closed: "Your current update set is not In progress; nothing was written. Select an In progress set with set_current_update_set, then retry.",
   capture_context_not_aligned:
-    "Your session's update set picker and your saved preference disagree. Set the set again with set_current_update_set, then retry.",
+    "Your session's update set picker and your saved preference disagree; nothing was written. Set the set again with set_current_update_set, then retry.",
   evidence_unavailable: "A read needed before the write failed. Nothing was written; retry once.",
   lock_refused:
-    "An edit session exists on the flow (another user, or your own open Flow Designer tab). Check get_flow_edit_lock_status; " +
-    "release your own stale lock with release_flow_edit_lock.",
+    "The edit lock could not be acquired, so the flow was not changed: an edit session exists (another user, or your own open " +
+    "Flow Designer tab), or the acquire went unanswered. Check get_flow_edit_lock_status; release your own stale lock with " +
+    "release_flow_edit_lock.",
   session_exists: "Someone has the flow open in Flow Designer. Check get_flow_edit_lock_status. Nothing was changed.",
   patch_rejected: "The instance refused the change. Nothing was saved. Check the manifest against get_flow_definition.",
   readback_mismatch: "The read-back differs from what was sent. Read the flow (export_flow) before retrying.",
@@ -76,15 +132,20 @@ const REMEDIATION: Record<string, string> = {
     "The edit was saved, but the running flow's state changed meanwhile (someone published or deactivated it?). Check get_flow_health.",
   lease_still_present: "The edit was saved, but an edit session is still present. Check get_flow_edit_lock_status.",
   release_failed: "The edit lock release was not confirmed. Check get_flow_edit_lock_status.",
-  engine_version_unsupported: "The flow uses the old flow engine (version 1), which this publish path does not support.",
-  publish_rejected: "The instance refused the publish. Check get_flow_health for what blocks it.",
+  engine_version_unsupported: "The flow uses the old flow engine (version 1), which this publish path does not support. Nothing was sent.",
+  publish_rejected:
+    "The instance refused the publish (its status and message are in the detail); check get_flow_health for what blocks " +
+    "it. If the detail has no status, no answer came back and the publish may have happened: check the flow " +
+    "(get_flow_health) or the action (get_flow_action_definition) before retrying.",
   publish_outcome_unknown: "The publish got no answer: the flow may be published. Check get_flow_health before publishing again.",
   version_not_verified: "The flow was published, but its publish version row was not proven. Check get_flow_health.",
   not_active_after_publish: "The publish was answered, but the flow did not read back active and published. Check get_flow_health.",
-  endpoint_missing: "This instance has no flow activation endpoint. check_flow_publish_readiness shows why.",
-  malformed_result: "The instance answered in an unexpected shape. Check the artifacts before retrying.",
-  flow_active: "The flow is active. allow_active: true deletes it anyway: its trigger stops firing.",
-  scope_refused: "The flow belongs to another application. Switch to that application (set_current_scope) and retry.",
+  endpoint_missing: "This instance has no flow activation endpoint, so nothing was published. check_flow_publish_readiness shows why.",
+  malformed_result:
+    "The instance answered in an unexpected shape: the publish may have happened. Check the flows or actions " +
+    "(get_flow_health, get_flow_action_definition) before retrying.",
+  flow_active: "The flow is active, so nothing was deleted. allow_active: true deletes it anyway: its trigger stops firing.",
+  scope_refused: "The flow belongs to another application, so nothing was deleted. Switch to that application (set_current_scope) and retry.",
   delete_failed: "The delete failed and the flow is still there.",
   still_present: "The delete returned but the flow is still there.",
   unconfirmed: "The delete may have happened: check with query_table on sys_hub_flow before retrying.",
@@ -102,24 +163,48 @@ const REMEDIATION: Record<string, string> = {
   action_api_error: "A Flow Designer action call failed. Retry once; check the action with get_flow_action_definition.",
   action_identity_mismatch: "The instance answered about another action or scope. Nothing was concluded.",
   action_definition_incomplete: "The instance did not return the action's steps or step types.",
-  definition_invalid: "The definition breaks a structural rule at the path in the detail. Fix it; validate_flow_action_definition checks without writing.",
+  definition_invalid:
+    "The definition breaks a structural rule at the path in the detail; nothing was sent. Fix it; validate_flow_action_definition checks without writing.",
   action_create_partial:
     "The action record exists (sys_id in the detail) but its definition was not proven. Read it with get_flow_action_definition; " +
     "fix it with update_flow_action or remove it with delete_flow_action. With no sys_id, look for an action with that name before retrying.",
   action_update_unverified: "The save may have landed. Read the action with get_flow_action_definition before retrying.",
   action_verification_failed: "The saved definition reads back differently (paths in the detail). Read it with get_flow_action_definition.",
   target_owned_changed:
-    "The document changes values the instance owns (state, snapshots, status ids or reserved outputs). Start from " +
-    "get_flow_action_definition's document and change only inputs, outputs, steps, name or description.",
-  not_full_document: "update_flow_action needs the whole document get_flow_action_definition returns; the detail lists the missing keys.",
+    "The document changes values the instance owns (state, snapshots, status ids or reserved outputs); nothing was saved. " +
+    "Start from get_flow_action_definition's document and change only inputs, outputs, steps, name or description.",
+  not_full_document:
+    "update_flow_action needs the whole document get_flow_action_definition returns; the detail lists the missing keys. Nothing was saved.",
   action_delete_unverified: "The action could not be proven deleted. Check with get_flow_action_definition.",
-  action_test_dispatch_failed: "The test did not start. Nothing ran.",
-  action_test_failed: "The test ran and failed. See the context with get_flow_execution_report.",
+  action_test_dispatch_failed:
+    "Outcome unknown, whatever the message above says: the test request was sent (or failed while being sent) and no usable answer came back, so the " +
+    "action may have run and changed records. Do not retry yet: look for a new run with list_flow_executions (no filter: " +
+    "newest runs first) and check the records the action touches; retry only once you know it did not run.",
+  action_test_failed:
+    "The test ran and failed; whatever its steps changed before failing is kept. See the context with get_flow_execution_report.",
   action_test_timeout: "The run had not finished when the wait ended; it was not cancelled. Check it with get_flow_context_status.",
   action_test_read_failed: "The test was dispatched, but its context could not be read. Check it with get_flow_context_status.",
   action_test_outputs_missing: "The run completed, but declared outputs have no value (named in the detail).",
   action_test_outputs_invalid: "The run's output values could not be read as expected.",
 };
+
+/**
+ * Codes whose remediation above already says what reached the instance (nothing, or that it may have). For any other
+ * code a write tool adds the may-have-written warning: a code alone does not prove the write was never sent.
+ */
+const OUTCOME_STATED = new Set([
+  "invalid_input", "flow_published", "not_writable", "no_published_baseline", "capture_context_refused", "default_update_set",
+  "update_set_closed", "capture_context_not_aligned", "evidence_unavailable", "lock_refused", "session_exists", "patch_rejected",
+  "readback_mismatch", "update_incomplete", "runtime_changed", "lease_still_present", "engine_version_unsupported",
+  "publish_rejected", "publish_outcome_unknown", "version_not_verified", "not_active_after_publish", "endpoint_missing",
+  "malformed_result", "flow_active", "scope_refused", "delete_failed", "still_present", "unconfirmed", "unsupported_source",
+  "name_in_use", "copy_incomplete", "duplicate_setting", "write_failed", "definition_invalid", "action_create_partial",
+  "action_update_unverified", "action_verification_failed", "target_owned_changed", "not_full_document",
+  "action_delete_unverified", "action_test_dispatch_failed", "action_test_failed", "action_test_timeout",
+  "action_test_read_failed", "action_test_outputs_missing", "action_test_outputs_invalid",
+]);
+
+const MAY_HAVE_WRITTEN = "The change may have reached the instance before this failed: read it back before retrying.";
 
 const str = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
@@ -181,8 +266,10 @@ export function failureFor(tool: string, error: unknown, context: FailureContext
     const parts = detailParts(record);
     if (parts.length) lines.push(`Detail: ${parts.join("; ")}`);
     if (REMEDIATION[code]) lines.push(REMEDIATION[code]);
+    // A code alone does not prove the write was never sent: only codes whose text states the outcome skip this.
+    if (context.mayHaveWritten && !(REMEDIATION[code] && OUTCOME_STATED.has(code))) lines.push(MAY_HAVE_WRITTEN);
   } else if (context.mayHaveWritten) {
-    lines.push("The change may have reached the instance before this failed: read it back before retrying.");
+    lines.push(MAY_HAVE_WRITTEN);
   }
   return failure(lines);
 }

@@ -14,7 +14,11 @@ const validateActionDefinition = jest.fn()
 class PolicyRefusal extends Error {}
 class CoreError extends Error { constructor(public code: string, message: string, public detail?: any) { super(message) } }
 
+// The real key classifier: redaction of structured results is tested against what core treats as a secret.
+const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js')
+
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
+  isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
   ActionDesigner: jest.fn().mockImplementation(() => designer),
   FlowCaptureVerifier: jest.fn().mockImplementation(() => capture),
   validateActionDefinition,
@@ -148,4 +152,66 @@ describe('specific behaviour', () => {
     expect(bad.text).toContain('path steps[0].cid')
     expect(mockWithConnectionRetry).not.toHaveBeenCalled()
   })
+
+  it('test_flow_action treats a lost dispatch answer as an unknown outcome, never as "nothing ran"', async () => {
+    // What core throws when the POST was sent and the response was lost (or had no usable context id).
+    designer.testAction.mockRejectedValue(new CoreError('action_test_dispatch_failed', 'Action designer: action_test_dispatch_failed: the action test was not dispatched',
+      { sysId: A, scope: 'global', providerMessage: 'socket hang up' }))
+    const r = await call('test_flow_action', { sys_id: A, inputs: { message: 'hi' } })
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('Outcome unknown')
+    expect(r.text).toContain('may have run and changed records')
+    expect(r.text).toContain('list_flow_executions')
+    expect(r.text).not.toMatch(/nothing ran/i)
+    expect(r.text).not.toContain('did not start')
+  })
+
+  it('adds the may-have-written warning to a write failure whose code does not state the outcome', async () => {
+    designer.updateAction.mockRejectedValue(new CoreError('action_api_error', 'Action designer: action_api_error'))
+    const r = await call('update_flow_action', { sys_id: A, definition })
+    expect(r.text).toContain('may have reached the instance')
+  })
 })
+
+/** The JSON between a result's data fence markers. */
+const fenced = (text: string): unknown => {
+  const m = /\[data (\w+)\][^\n]*\n([\s\S]*)\n\[end \1\]/.exec(text)
+  expect(m).not.toBeNull()
+  return JSON.parse(m![2])
+}
+
+describe('structured credential redaction', () => {
+  it('test_flow_action masks an output whose key names a credential, in the {value, hasValue} shape, as valid JSON', async () => {
+    designer.testAction.mockResolvedValue({ contextId: CTX, status: 'complete', state: 'COMPLETE',
+      outputs: { access_token: { value: 'tok-SYNTH-123', displayValue: 'tok-SYNTH-123', hasValue: true }, result: { value: 'seen hi', hasValue: true } } })
+    const { text } = await call('test_flow_action', { sys_id: A, inputs: { message: 'hi' }, wait: true })
+    expect(text).not.toContain('tok-SYNTH-123')
+    expect(fenced(text)).toEqual({ access_token: '[redacted]', result: { value: 'seen hi', hasValue: true } })
+    expect(text).toContain('1 credential-like value(s)')
+  })
+
+  it('get_flow_action_definition masks a value beside a credential name, keeps the document parseable, and says not to pass it back as-is', async () => {
+    const withSecret = { ...definition, id: A, scope: 'global',
+      inputs: [{ name: 'password', type: 'password2', label: 'Password', default_value: 'pw-SYNTH-1', mandatory: true },
+        { name: 'note', type: 'string', default_value: 'token: kept? no, this is text' }],
+      steps: [{ ...definition.steps[0], extended_inputs: [{ name: 'api_key', type: 'string', value: 'key-SYNTH-2' }, { name: 'message', value: '{{action.message}}' }] }] }
+    designer.getDefinition.mockResolvedValue(withSecret)
+    const { text } = await call('get_flow_action_definition', { sys_id: A })
+    expect(text).not.toContain('pw-SYNTH-1')
+    expect(text).not.toContain('key-SYNTH-2')
+    const doc: any = fenced(text)
+    expect(doc.inputs[0]).toEqual({ name: 'password', type: 'password2', label: 'Password', default_value: '[redacted]', mandatory: true })
+    expect(doc.steps[0].extended_inputs[0].value).toBe('[redacted]')
+    expect(doc.steps[0].extended_inputs[1].value).toBe('{{action.message}}')
+    expect(text).toContain('Do not pass this document back to update_flow_action as it is')
+    expect(text).not.toContain('pass it back whole')
+  })
+
+  it('a definition with no credentials comes back unchanged and without the warning', async () => {
+    designer.getDefinition.mockResolvedValue({ id: A, scope: 'global', ...definition })
+    const { text } = await call('get_flow_action_definition', { sys_id: A })
+    expect(fenced(text)).toEqual({ id: A, scope: 'global', ...definition })
+    expect(text).not.toContain('credential-like')
+  })
+})
+

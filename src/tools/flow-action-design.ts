@@ -4,6 +4,7 @@ import { ActionDesigner, validateActionDefinition, type ActionDefinition, type A
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
+import { jsonBlock } from "../common/structured-redaction.js";
 import { SCOPE_ID, SYS_ID, captureLines, expectedUpdateSetRefusal, failure, failureFor, jsonObject, updateSetParam } from "../common/flow-authoring-text.js";
 import { instanceParam } from "./working-set.js";
 
@@ -53,7 +54,7 @@ export function registerListFlowActionStepTypesTool(server: McpServer): void {
     async ({ instance, scope, view }) => {
       try {
         const types = await withConnectionRetry(instance, (sn) => new ActionDesigner(sn).getStepTypes(scope));
-        if (view === "full") return text([`${types.length} step type(s).`, dataBlock(JSON.stringify(types), "Step types", "view summary")]);
+        if (view === "full") return text([`${types.length} step type(s).`, jsonBlock(types, "Step types", { narrower: "view summary" })]);
         const rows = types.map((t) => {
           const name = t.label ?? t.name ?? t.display_name ?? "";
           const id = t.sys_id ?? t.id ?? "";
@@ -75,7 +76,9 @@ export function registerGetFlowActionDefinitionTool(server: McpServer): void {
       title: "Get Flow Action Definition",
       description:
         "Read a custom action's full definition (metadata, inputs, outputs and steps) as the document update_flow_action takes: " +
-        "change it and pass it back whole. Read-only. get_flow_definition with type action gives a summary instead.",
+        "change it and pass it back whole. Credential-like values (inputs or keys named like password, token, secret) are " +
+        "replaced with \"[redacted]\": the result says so, and such a document must have them filled in before it is passed " +
+        "back. Read-only. get_flow_definition with type action gives a summary instead.",
       inputSchema: { instance: instanceParam, sys_id: actionParam, scope: scopeParam.optional() },
     },
     async ({ instance, sys_id, scope }) => {
@@ -83,7 +86,10 @@ export function registerGetFlowActionDefinitionTool(server: McpServer): void {
         const definition = await withConnectionRetry(instance, (sn) => new ActionDesigner(sn).getDefinition(sys_id, scope));
         return text([
           `Custom action ${clean(String(definition.name ?? ""))} (${sys_id}): ${definition.inputs.length} input(s), ${definition.outputs.length} output(s), ${definition.steps.length} step(s).`,
-          dataBlock(JSON.stringify(definition), "Action definition", "none: pass it back whole"),
+          jsonBlock(definition, "Action definition", {
+            passBackTo: "update_flow_action",
+            narrower: "none exists (the definition is one document); edit this action in Action Designer instead",
+          }),
         ]);
       } catch (error) {
         return failureFor("get_flow_action_definition", error);
@@ -158,7 +164,8 @@ export function registerUpdateFlowActionTool(server: McpServer): void {
       annotations: annotationsFor("update_flow_action"),
       title: "Update Flow Action",
       description:
-        "Replace a custom action's definition with a full document: start from get_flow_action_definition and change only " +
+        "Replace a custom action's definition with a full document: start from get_flow_action_definition (with any " +
+        "\"[redacted]\" placeholder replaced by the real value, or it is saved as the placeholder) and change only " +
         "name, description, inputs, outputs or steps (state, snapshots, status ids and reserved __ outputs must stay). Preview " +
         "with validate_flow_action_definition. Saved once, never retried, read back and compared, capture checked. Needs " +
         `execute: an action carries script steps. A published action changes for flows only once activated again. ${NEVER_SWITCHES}`,
@@ -218,7 +225,7 @@ export function registerTestFlowActionTool(server: McpServer): void {
           r.status === "dispatched"
             ? `Test of ${sys_id} dispatched, context ${clean(r.contextId)}. Check it with get_flow_context_status or get_flow_execution_report.`
             : `Test of ${sys_id} completed (read back from sys_flow_context ${clean(r.contextId)}: ${clean(r.state)}).`,
-          ...(r.outputs ? [dataBlock(JSON.stringify(r.outputs), "Action outputs", "none")] : []),
+          ...(r.outputs ? [jsonBlock(r.outputs, "Action outputs", { narrower: "read the run's values with get_flow_execution_details" })] : []),
         ]);
       } catch (error) {
         return failureFor("test_flow_action", error, { mayHaveWritten: true });

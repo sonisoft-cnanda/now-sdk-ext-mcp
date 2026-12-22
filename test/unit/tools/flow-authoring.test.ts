@@ -25,7 +25,11 @@ const ctor = (o: unknown) => jest.fn().mockImplementation(() => o)
 class PolicyRefusal extends Error {}
 class CoreError extends Error { constructor(public code: string, message: string, public detail?: any) { super(message) } }
 
+// The real key classifier: redaction of structured results is tested against what core treats as a secret.
+const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js')
+
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
+  isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
   FlowAuthoringManager: ctor(authoring), FlowManifestUpdater: ctor(updater), FlowManifestExporter: ctor(exporter),
   FlowPublisher: ctor(publisher), FlowHealth: ctor(health), FlowWhy: ctor(why), FlowExecutionReporter: ctor(reporter),
   FlowRecordTester: ctor(tester), FlowExecutionSettings: ctor(settings), FlowCopier: ctor(copier), FlowRemover: ctor(remover),
@@ -67,15 +71,15 @@ const call = async (name: string, args: Record<string, unknown>) => {
 
 /** Every tool: valid arguments, the core method it calls, and a success value for it. */
 const CASES: Array<{ tool: string; args: Record<string, unknown>; core: Fn; ok: unknown; idArg?: string }> = [
-  { tool: 'create_flow', args: { manifest }, core: authoring.createFlowFromManifest,
+  { tool: 'create_flow', args: { manifest, update_set: SET }, core: authoring.createFlowFromManifest,
     ok: { success: true, stage: 'complete', name: 'P1 note', type: 'flow', flowSysId: F, steps: [], version, editLock: { status: 'released' }, captureContext: context, capture: captured, warnings: [] } },
   { tool: 'plan_flow_update', args: { flow: F, manifest: { trigger: { condition: 'priority=2' } } }, core: updater.updateFlowFromManifest, idArg: 'flow',
     ok: { flow: flowRow, preview: true, unchanged: false, version: null, lock: 'not_acquired', warnings: [], changes: [{ component: 'trigger', input: 'condition', before: 'priority=1', after: 'priority=2' }], keptSteps: [], keptValues: [] } },
-  { tool: 'update_flow', args: { flow: F, manifest: { trigger: { condition: 'priority=2' } } }, core: updater.updateFlowFromManifest, idArg: 'flow',
+  { tool: 'update_flow', args: { flow: F, manifest: { trigger: { condition: 'priority=2' } }, update_set: SET }, core: updater.updateFlowFromManifest, idArg: 'flow',
     ok: { flow: flowRow, preview: false, unchanged: false, version, lock: 'released', captureContext: context, capture: captured, warnings: [], changes: [{ component: 'trigger', input: 'condition', before: 'priority=1', after: 'priority=2' }], keptSteps: [], keptValues: [] } },
   { tool: 'export_flow', args: { flow: F }, core: exporter.export, idArg: 'flow',
     ok: { success: true, flow: { sysId: F, name: 'P1 note', type: 'flow', scope: 'global', active: false, status: 'draft' }, manifest, unsupported: [], warnings: [], source: 'processflow' } },
-  { tool: 'publish_flow', args: { flow: F }, core: publisher.publish, idArg: 'flow',
+  { tool: 'publish_flow', args: { flow: F, update_set: SET }, core: publisher.publish, idArg: 'flow',
     ok: { flowSysId: F, type: 'flow', via: 'processflow/snapshot', scope: 'global', active: true, masterSnapshot: R, status: 'published', versionRecord: V,
       version: { ...version, type: 'Activate/Publish' }, lease: { status: 'absent' }, captureContext: context, capture: captured, rawResponse: {}, warnings: [] } },
   { tool: 'activate_flow_actions', args: { action_sys_ids: [F] }, core: publisher.activateArtifacts, idArg: 'action_sys_ids',
@@ -173,7 +177,7 @@ describe('every flow authoring tool', () => {
 describe('create_flow', () => {
   it('passes the manifest and dry_run, and states what was read back and captured', async () => {
     authoring.createFlowFromManifest.mockResolvedValue(CASES[0].ok)
-    const { text } = await call('create_flow', { manifest })
+    const { text } = await call('create_flow', { manifest, update_set: SET })
     expect(authoring.createFlowFromManifest).toHaveBeenCalledWith(manifest, { dryRun: false })
     expect(text).toContain(`Created flow P1 note (${F}) as a draft`)
     expect(text).toContain('Read back and verified')
@@ -184,7 +188,7 @@ describe('create_flow', () => {
 
   it('warns, not fails, on a capture other than captured', async () => {
     authoring.createFlowFromManifest.mockResolvedValue({ ...(CASES[0].ok as any), capture: { ...captured, status: 'missing', diagnosis: 'No row yet' } })
-    const r = await call('create_flow', { manifest })
+    const r = await call('create_flow', { manifest, update_set: SET })
     expect(r.isError).toBe(false)
     expect(r.text).toContain('Warning: capture missing in update set STORY-1 work')
     expect(r.text).toContain('Re-check with inspect_update_set')
@@ -203,7 +207,7 @@ describe('create_flow', () => {
   it('reports a dry run as nothing written', async () => {
     authoring.createFlowFromManifest.mockResolvedValue({ success: true, stage: 'planned', name: 'P1 note', type: 'flow', warnings: [],
       plan: { steps: [{ kind: 'action', order: '1', name: 'Log' }], trigger: { definition: { name: 'Created' }, condition: 'priority=1' }, warnings: [] } })
-    const { text } = await call('create_flow', { manifest, dry_run: true })
+    const { text } = await call('create_flow', { manifest, dry_run: true, update_set: SET })
     expect(authoring.createFlowFromManifest).toHaveBeenCalledWith(manifest, { dryRun: true })
     expect(text).toContain('planned, nothing was written. 1 step(s), trigger Created')
   })
@@ -211,7 +215,7 @@ describe('create_flow', () => {
   it('names what happened to the draft after a failure', async () => {
     authoring.createFlowFromManifest.mockResolvedValue({ success: false, stage: 'content_saved', name: 'P1 note', type: 'flow', flowSysId: F,
       draftDisposition: 'kept', contentOutcome: 'unknown', errorMessage: 'read-back failed', warnings: [] })
-    const r = await call('create_flow', { manifest })
+    const r = await call('create_flow', { manifest, update_set: SET })
     expect(r.isError).toBe(true)
     expect(r.text).toContain('stopped at stage content_saved: read-back failed')
     expect(r.text).toContain('The draft was kept')
@@ -234,7 +238,7 @@ describe('plan_flow_update and update_flow', () => {
     expect(plan.text).toContain('"after": "priority=2"')
 
     updater.updateFlowFromManifest.mockResolvedValue(CASES[2].ok)
-    const upd = await call('update_flow', { flow: F, manifest: { trigger: { condition: 'priority=2' } }, allow_published: true })
+    const upd = await call('update_flow', { flow: F, manifest: { trigger: { condition: 'priority=2' } }, allow_published: true, update_set: SET })
     expect(updater.updateFlowFromManifest).toHaveBeenLastCalledWith(F, { trigger: { condition: 'priority=2' } }, { preview: false, allowPublished: true })
     expect(upd.text).toContain('1 change(s) written')
     expect(upd.text).toContain('every other part is as before')
@@ -245,14 +249,14 @@ describe('plan_flow_update and update_flow', () => {
   it('reports the runtime preservation of a published flow', async () => {
     updater.updateFlowFromManifest.mockResolvedValue({ ...(CASES[2].ok as any),
       runtime: { verified: true, before: {}, after: {}, designTimeChanges: [{ field: 'status', before: 'published', after: 'draft', reason: 'checkout' }] } })
-    const { text } = await call('update_flow', { flow: F, manifest: {}, allow_published: true })
+    const { text } = await call('update_flow', { flow: F, manifest: {}, allow_published: true, update_set: SET })
     expect(text).toContain('runtime state')
     expect(text).toContain('Design-time change: status published -> draft.')
   })
 
   it('on a published flow without allow_published returns the refusal naming the option', async () => {
     updater.updateFlowFromManifest.mockRejectedValue(new CoreError('flow_published', 'The flow is published.', undefined))
-    const r = await call('update_flow', { flow: F, manifest: { trigger: { condition: 'priority=2' } } })
+    const r = await call('update_flow', { flow: F, manifest: { trigger: { condition: 'priority=2' } }, update_set: SET })
     expect(r.isError).toBe(true)
     expect(r.text).toContain('flow_published')
     expect(r.text).toContain('allow_published: true')
@@ -262,14 +266,14 @@ describe('plan_flow_update and update_flow', () => {
     const e: any = new CoreError('update_incomplete', 'Update incomplete: changes may already be persisted.')
     e.stage = 'patch_acknowledged'; e.lock = 'released'; e.problems = [{ path: 'actions[x].inputs.log_message', message: 'differs' }]
     updater.updateFlowFromManifest.mockRejectedValue(e)
-    const r = await call('update_flow', { flow: F, manifest: {} })
+    const r = await call('update_flow', { flow: F, manifest: {}, update_set: SET })
     expect(r.text).toContain('stage patch_acknowledged; edit lock released; read-back problems at actions[x].inputs.log_message')
     expect(r.text).toContain('may already be saved')
   })
 
   it('writes nothing for an unchanged manifest', async () => {
     updater.updateFlowFromManifest.mockResolvedValue({ ...(CASES[2].ok as any), unchanged: true, version: null, lock: 'not_acquired', changes: [] })
-    expect((await call('update_flow', { flow: F, manifest })).text).toContain('nothing was locked or written')
+    expect((await call('update_flow', { flow: F, manifest, update_set: SET })).text).toContain('nothing was locked or written')
   })
 })
 
@@ -287,7 +291,7 @@ describe('export_flow', () => {
 describe('publish_flow', () => {
   it('says the flow now runs, and what was read back', async () => {
     publisher.publish.mockResolvedValue(CASES[4].ok)
-    const { text } = await call('publish_flow', { flow: F })
+    const { text } = await call('publish_flow', { flow: F, update_set: SET })
     expect(publisher.publish).toHaveBeenCalledWith({ flowSysId: F })
     expect(text).toContain('it now runs on its trigger')
     expect(text).toContain(`Read back: active, master snapshot ${R}`)
@@ -326,7 +330,7 @@ describe('test runs', () => {
 
   it('says whether a failed dispatch may have started', async () => {
     tester.testSubflow.mockResolvedValue({ success: false, errorMessage: 'Subflow inputs invalid; subflow was not dispatched', dispatched: false })
-    expect((await call('test_subflow', { flow: F })).text).toContain('Nothing ran.')
+    expect((await call('test_subflow', { flow: F })).text).toContain('It was not dispatched: nothing ran.')
     expect(tester.testSubflow).toHaveBeenCalledWith({ flowId: F, inputs: {}, wait: false, timeoutSeconds: 45 })
   })
 })
@@ -385,3 +389,156 @@ describe('confirmations', () => {
     expect(r.text).toContain('remove it with delete_flow')
   })
 })
+
+/** The JSON between a result's data fence markers. */
+const fenced = (text: string): unknown => {
+  const m = /\[data (\w+)\][^\n]*\n([\s\S]*)\n\[end \1\]/.exec(text)
+  expect(m).not.toBeNull()
+  return JSON.parse(m![2])
+}
+
+describe('values that reach an encoded query are refused before any request', () => {
+  it.each([
+    'javascript:gs.getUserID()', 'JavaScript:gs.log(1)', ' javascript:x', 'INC1^ORactive=true', 'INC1=1', 'INC 0010001', 'INC1\n', 'a:b', '',
+  ])('explain_flow_run refuses record %j', async (record) => {
+    const r = await call('explain_flow_run', { flow: F, record_table: 'incident', record })
+    expect(r.isError).toBe(true)
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
+    expect(why.explain).not.toHaveBeenCalled()
+  })
+
+  it.each([R, 'INC0010001', 'KB0001.v2', 'CHG-12_3'])('explain_flow_run accepts record %j', async (record) => {
+    why.explain.mockResolvedValue(CASES[8].ok)
+    expect((await call('explain_flow_run', { flow: F, record_table: 'incident', record })).isError).toBe(false)
+    expect(why.explain).toHaveBeenCalledWith({ flow: F, recordTable: 'incident', record })
+  })
+
+  it('explain_flow_run tells the model what a record may be', async () => {
+    const { tools: listed } = await client.listTools()
+    const schema: any = listed.find((t) => t.name === 'explain_flow_run')!.inputSchema
+    expect(schema.properties.record.description).toContain("letters, digits, '-', '_' and '.' only")
+  })
+
+  it.each(['javascript:gs.getUserID()', 'Copy javascript: x', 'a^b'])('copy_flow_verified refuses name %j', async (name) => {
+    const r = await call('copy_flow_verified', { source_flow: F, name })
+    expect(r.isError).toBe(true)
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
+  })
+
+  const bad: Array<[string, Record<string, unknown>]> = [
+    ['name', { ...manifest, name: 'javascript:gs.getUserID()' }],
+    ['action type', { ...manifest, actions: [{ type: 'Log^ORname=x' }] }],
+    ['trigger table', { ...manifest, trigger: { ...manifest.trigger, table: 'javascript:x' } }],
+    ['subflow', { name: 'S', scope: 'global', type: 'subflow', subflows: [{ subflow: 'JAVASCRIPT : gs.log(1)' }] }],
+    ['stage set', { ...manifest, stageTemplate: 'javascript:1' }],
+  ]
+  it.each(bad)('create_flow, plan_flow_update and update_flow refuse a manifest whose %s is query-capable', async (_what, m) => {
+    for (const [tool, args] of [['create_flow', { manifest: m, update_set: SET }], ['create_flow', { manifest: m, update_set: SET, dry_run: true }],
+      ['plan_flow_update', { flow: F, manifest: m }], ['update_flow', { flow: F, manifest: m, update_set: SET }]] as const) {
+      const r = await call(tool, args)
+      expect(r.isError).toBe(true)
+      expect(r.text).toContain('invalid_input')
+      expect(r.text).toContain('Nothing was sent.')
+    }
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
+  })
+
+  it('a manifest whose step inputs mention javascript: is still accepted (content, not a lookup)', async () => {
+    authoring.createFlowFromManifest.mockResolvedValue(CASES[0].ok)
+    const m = { ...manifest, actions: [{ type: 'Run Script', inputs: { script: 'var x = "javascript:";' } }] }
+    expect((await call('create_flow', { manifest: m, update_set: SET })).isError).toBe(false)
+  })
+})
+
+describe('update set is required where capture matters', () => {
+  it('create_flow and publish_flow require update_set in their schema', async () => {
+    const { tools: listed } = await client.listTools()
+    for (const tool of ['create_flow', 'publish_flow']) {
+      expect((listed.find((t) => t.name === tool)!.inputSchema as any).required).toContain('update_set')
+      expect((await call(tool, tool === 'create_flow' ? { manifest } : { flow: F })).isError).toBe(true)
+    }
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
+  })
+
+  it('update_flow requires update_set unless preview, and points read-only callers at plan_flow_update', async () => {
+    const r = await call('update_flow', { flow: F, manifest: {} })
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('give update_set')
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
+    updater.updateFlowFromManifest.mockResolvedValue(CASES[1].ok)
+    expect((await call('update_flow', { flow: F, manifest: {}, preview: true })).isError).toBe(false)
+    const { tools: listed } = await client.listTools()
+    expect(listed.find((t) => t.name === 'update_flow')!.description).toContain('plan_flow_update, the read-only tool')
+  })
+})
+
+describe('descriptions', () => {
+  it('delete_flow says only another user\'s session refuses it, and that the caller\'s own is released', async () => {
+    const { tools: listed } = await client.listTools()
+    const d = listed.find((t) => t.name === 'delete_flow')!.description!
+    expect(d).toContain('ANOTHER user')
+    expect(d).toContain('your own edit session on it')
+    expect(d).toContain('is released first')
+  })
+
+  it('activate_flow_actions says the script fallback needs execute', async () => {
+    const { tools: listed } = await client.listTools()
+    expect(listed.find((t) => t.name === 'activate_flow_actions')!.description).toContain('needs execute')
+  })
+})
+
+describe('outcomes of failed writes', () => {
+  it('a test result with no proof of non-dispatch is an unknown outcome', async () => {
+    tester.testFlowWithRecord.mockResolvedValue({ success: false, errorMessage: 'Flow test dispatch failed: socket hang up', dispatched: true })
+    const r = await call('test_flow_with_record', { flow: F, record_sys_id: R })
+    expect(r.text).toContain('Outcome unknown')
+    expect(r.text).not.toMatch(/nothing ran/i)
+    tester.testFlowWithRecord.mockResolvedValue({ success: false, errorMessage: 'odd' })
+    expect((await call('test_flow_with_record', { flow: F, record_sys_id: R })).text).toContain('Outcome unknown')
+  })
+
+  it('a coded failure of a write keeps the may-have-written warning unless the code states the outcome', async () => {
+    publisher.publish.mockRejectedValue(new CoreError('scope_unknown', 'no scope'))
+    expect((await call('publish_flow', { flow: F, update_set: SET })).text).toContain('may have reached the instance')
+    publisher.publish.mockRejectedValue(new CoreError('publish_outcome_unknown', 'no answer'))
+    const unknown = await call('publish_flow', { flow: F, update_set: SET })
+    expect(unknown.text).toContain('the flow may be published')
+    expect(unknown.text).not.toContain('may have reached the instance')
+  })
+
+  it('an activation refused without a status says it may have published', async () => {
+    publisher.activateArtifacts.mockRejectedValue(new CoreError('publish_rejected', 'rejected', { providerMessage: 'ECONNRESET' }))
+    expect((await call('activate_flow_actions', { action_sys_ids: [F] })).text).toContain('the publish may have happened')
+  })
+})
+
+describe('structured credential redaction', () => {
+  it('test_subflow masks outputs named like credentials and keeps valid JSON', async () => {
+    tester.testSubflow.mockResolvedValue({ ...(CASES[12].ok as any), status: 'completed', passed: true,
+      execution: { sysId: CTX, state: 'COMPLETE', errorMessage: null, runTimeMs: 3 },
+      outputs: { access_token: { value: 'tok-SYNTH-9', hasValue: true }, refresh_token: 'rt-SYNTH-8', ticket: { value: 'INC1', hasValue: true } } })
+    const { text } = await call('test_subflow', { flow: F, wait: true })
+    expect(text).not.toContain('tok-SYNTH-9')
+    expect(text).not.toContain('rt-SYNTH-8')
+    expect(fenced(text)).toEqual({ access_token: '[redacted]', refresh_token: '[redacted]', ticket: { value: 'INC1', hasValue: true } })
+    expect(text).toContain('2 credential-like value(s)')
+  })
+
+  it('export_flow masks a credential input and never offers the redacted manifest for resubmission as-is', async () => {
+    exporter.export.mockResolvedValue({ ...(CASES[3].ok as any),
+      manifest: { ...manifest, actions: [{ type: 'REST', inputs: { password: 'pw-SYNTH-7', client_secret: { value: 'cs-SYNTH-6' }, url: 'https://x' } }] } })
+    const { text } = await call('export_flow', { flow: F })
+    expect(text).not.toContain('pw-SYNTH-7')
+    expect(text).not.toContain('cs-SYNTH-6')
+    const doc: any = fenced(text)
+    expect(doc.manifest.actions[0].inputs).toEqual({ password: '[redacted]', client_secret: '[redacted]', url: 'https://x' })
+    expect(text).toContain('Do not pass this document back to update_flow as it is')
+  })
+
+  it('a cut document says it is incomplete and must not be passed back', async () => {
+    exporter.export.mockResolvedValue({ ...(CASES[3].ok as any), manifest: { ...manifest, description: 'x'.repeat(90_000) } })
+    const { text } = await call('export_flow', { flow: F })
+    expect(text).toContain('INCOMPLETE and not valid JSON: do not pass it back to update_flow')
+  })
+})
+
