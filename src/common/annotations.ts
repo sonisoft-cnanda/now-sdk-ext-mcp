@@ -92,6 +92,8 @@ const ARBITRARY: ToolAnnotations = {
 
 /** Writes to the LOCAL filesystem. Read-only with respect to the instance. */
 const LOCAL_WRITE: ToolAnnotations = { ...OVERWRITE, target: "local" };
+/** Creates a new LOCAL file, or adds to one; never overwrites. Read-only with respect to the instance. */
+const LOCAL_CREATE: ToolAnnotations = { ...CREATE, target: "local" };
 /**
  * Hands out a browser session with the user's full rights in the UI. Minting it changes no instance data, but
  * whatever drives the browser can then change anything, outside this server's policy. So it needs everything a
@@ -341,6 +343,8 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     // ---- plain queries
     query_syslog: READ,
     query_table: READ,
+    // Reads the instance; writes only a new file on this machine (or adds to one), never overwriting.
+    export_records: LOCAL_CREATE,
 
     // ---- start here: one call for an instance, one for a table
     describe_instance: READ,

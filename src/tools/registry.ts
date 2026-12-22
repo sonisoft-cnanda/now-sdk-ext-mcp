@@ -251,6 +251,9 @@ import {
   registerQueryTableTool,
 } from "../tools/query-table.js";
 import {
+  registerExportRecordsTool,
+} from "../tools/export-records.js";
+import {
   registerDiscoverTableSchemaTool,
   registerExplainFieldTool,
   registerValidateCatalogTool,
@@ -494,6 +497,7 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   query_syslog: registerQuerySyslogTool,
   // ---- query-table
   query_table: registerQueryTableTool,
+  export_records: registerExportRecordsTool,
   // ---- table: start here
   describe_instance: registerDescribeInstanceTool,
   describe_table: registerDescribeTableTool,

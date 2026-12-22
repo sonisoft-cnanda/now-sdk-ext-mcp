@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { checkQueryFields, fieldList, isPolicyRefusal, queryFieldReader, TableAPIRequest } from "@sonisoft/now-sdk-ext-core";
+import { checkQueryFields, fieldList, inStableOrder, isPolicyRefusal, pageOf, pagesBySysId, queryAfter, queryFieldReader, TableAPIRequest } from "@sonisoft/now-sdk-ext-core";
 import {
   withConnectionRetry,
   isRetryableResponse,
@@ -9,6 +9,13 @@ import { annotationsFor } from "../common/annotations.js";
 
 interface TableResponse {
   result: Record<string, unknown>[];
+}
+
+/** The sys_id of a record as the Table API returns it: a string, or {value} with display values. */
+function sysIdOf(value: unknown): string {
+  if (typeof value === "string") return value;
+  const inner = value && typeof value === "object" ? (value as { value?: unknown }).value : undefined;
+  return typeof inner === "string" ? inner : "";
 }
 
 /** A field the table does not have, said as nex query says it. Nothing was queried. */
@@ -94,8 +101,18 @@ export function registerQueryTableTool(server: McpServer): void {
           .min(0)
           .default(0)
           .describe(
-            "Skip this many matching records: the page to read. Pass the offset the previous page names under " +
-            "'More:'. Records come sorted by sys_id unless the query has its own ORDERBY, so pages do not overlap."
+            "Skip this many matching records: the page to read, when the query has its own ORDERBY. Pass the " +
+            "offset the previous page names under 'More:'."
+          ),
+        after_sys_id: z
+          .string()
+          .regex(/^[0-9a-f]{32}$/i)
+          .optional()
+          .describe(
+            "Read the records after this sys_id: the next page, as the previous page names it under 'More:'. " +
+            "Records come sorted by sys_id unless the query has its own ORDERBY; reading after the last sys_id " +
+            "neither repeats nor skips a record when the table changes between calls. Not with an ORDERBY or ^NQ " +
+            "in the query (use offset), and not with offset."
           ),
         display_value: z
           .boolean()
@@ -114,9 +131,17 @@ export function registerQueryTableTool(server: McpServer): void {
           ),
       },
     },
-    async ({ instance, table, query, fields, limit, offset, display_value, validate }) => {
+    async ({ instance, table, query, fields, limit, offset, after_sys_id, display_value, validate }) => {
       try {
+        // The cursor reads in sys_id order, which the caller's own order or ^NQ would break.
+        if (after_sys_id && (!pagesBySysId(query ?? "") || (offset ?? 0) > 0)) {
+          return {
+            content: [{ type: "text" as const, text: "after_sys_id reads the next records in sys_id order, so it does not go with an ORDERBY or ^NQ in the query, or with offset. Page that query with offset." }],
+            isError: true,
+          };
+        }
         const notChecked: string[] = [];
+        const bySysId = pagesBySysId(query ?? "");
         const response = await withConnectionRetry(
           instance,
           async (snInstance) => {
@@ -139,10 +164,12 @@ export function registerQueryTableTool(server: McpServer): void {
             // query has none. The instance applies no fixed order otherwise.
             const queryParams: Record<string, string | number> = {
               sysparm_limit: limit,
-              sysparm_offset: offset ?? 0,
-              sysparm_query: /(?:^|\^)ORDERBY/.test(query ?? "") ? (query as string) : query ? `${query}^ORDERBYsys_id` : "ORDERBYsys_id",
+              sysparm_offset: after_sys_id ? 0 : offset ?? 0,
+              sysparm_query: after_sys_id ? queryAfter(query ?? "", after_sys_id) : inStableOrder(query ?? ""),
             };
-            if (fields) queryParams.sysparm_fields = fields;
+            // The next page is named by the last sys_id, so it is asked for; it is left out of what is shown.
+            const named = fieldList(fields);
+            if (named.length) queryParams.sysparm_fields = (bySysId && !named.includes("sys_id") ? [...named, "sys_id"] : named).join(",");
             if (display_value) queryParams.sysparm_display_value = "true";
 
             const resp = await tableApi.get<TableResponse>(table, queryParams);
@@ -185,6 +212,9 @@ export function registerQueryTableTool(server: McpServer): void {
         const records = result as Record<string, unknown>[];
         const totalHeader = (response.headers as Record<string, unknown> | undefined)?.["x-total-count"];
         const total = typeof totalHeader === "string" && /^\d+$/.test(totalHeader) ? Number(totalHeader) : undefined;
+        const lastId = records.length ? sysIdOf(records[records.length - 1].sys_id) : "";
+        const named = fieldList(fields);
+        if (bySysId && named.length && !named.includes("sys_id")) for (const record of records) delete record.sys_id;
         const lines: string[] = [];
 
         lines.push("=== Query Results ===");
@@ -193,13 +223,16 @@ export function registerQueryTableTool(server: McpServer): void {
         if (fields) lines.push(`Fields: ${fields}`);
         // Whether more match is said as a fact with the offset to pass, not left to be inferred from the count:
         // a page shorter than limit is not the end (rows the user may not read are left out after counting).
-        const start = offset ?? 0;
-        const more = total === undefined ? records.length >= limit : start + records.length < total && records.length > 0;
-        const span = records.length ? `${start + 1}-${start + records.length}` : "none";
-        lines.push(`Records returned: ${records.length} (${span}${total === undefined ? "" : ` of ${total} matching`})`);
-        lines.push(more
-          ? `More: ${total === undefined ? "more records may match" : `${total - start - records.length} more match`}. Call query_table again with the same arguments and offset ${start + Math.max(records.length, 1)}.`
-          : `More: none. ${start > 0 ? "This is the last page." : "Every matching record is in this result."}`);
+        // After a sys_id, the instance counts what is left after it: the page is the start of that.
+        const start = after_sys_id ? 0 : offset ?? 0;
+        const page = pageOf(records.length, start, limit, total);
+        const span = !records.length ? "none" : after_sys_id ? `the first ${records.length} after sys_id ${after_sys_id}` : `${start + 1}-${start + records.length}`;
+        lines.push(`Records returned: ${records.length} (${span}${total === undefined ? "" : ` of ${total} ${after_sys_id ? "left after it" : "matching"}`})`);
+        const next = bySysId && /^[0-9a-f]{32}$/i.test(lastId) ? `after_sys_id ${lastId}` : `offset ${page.nextOffset ?? start + records.length}`;
+        const rest = total === undefined ? "more records may match" : `${total - start - records.length} more match`;
+        lines.push(page.more
+          ? `More: ${rest}. Call query_table again with the same arguments and ${next}. To read them all into a file instead, call export_records.`
+          : `More: none. ${start > 0 || after_sys_id ? "This is the last page." : "Every matching record is in this result."}`);
         for (const line of notChecked) lines.push(`Not checked: ${line}`);
 
         if (records.length === 0) {

@@ -25,6 +25,10 @@ const defaultSchemas: Record<string, any> = {
 }
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   checkQueryFields: realCore.checkQueryFields,
+  inStableOrder: realCore.inStableOrder,
+  pageOf: realCore.pageOf,
+  pagesBySysId: realCore.pagesBySysId,
+  queryAfter: realCore.queryAfter,
   fieldList: realCore.fieldList,
   isPolicyRefusal: realCore.isPolicyRefusal,
   queryFieldReader: () => (table: string) => mockSchemaRead(table),
@@ -393,6 +397,30 @@ describe('query_table tool', () => {
     it('goes by the total, not by a short page: rows the user may not read are left out after counting', async () => {
       mockGet.mockResolvedValue(ok(rows(15), { 'x-total-count': '40' }))
       expect(text(await callTool({ limit: 20 }))).toContain('More: 25 more match. Call query_table again with the same arguments and offset 15.')
+    })
+
+    it('names the next page by the last sys_id when the order is its own, and reads after it', async () => {
+      const id = (n: number) => `${String(n).padStart(4, '0')}${'a'.repeat(28)}`
+      mockGet.mockResolvedValue(ok([{ number: 'INC1', sys_id: id(1) }, { number: 'INC2', sys_id: id(2) }], { 'x-total-count': '5' }))
+      const first = text(await callTool({ query: 'active=true', fields: 'number', limit: 2 }))
+      // sys_id was asked for to name the next page, and is not shown: fields did not name it.
+      expect(mockGet.mock.calls[0][1]).toMatchObject({ sysparm_fields: 'number,sys_id' })
+      expect(first).not.toContain(id(1) + '"')
+      expect(first).toContain(`More: 3 more match. Call query_table again with the same arguments and after_sys_id ${id(2)}. To read them all into a file instead, call export_records.`)
+      mockGet.mockResolvedValue(ok([{ number: 'INC3', sys_id: id(3) }], { 'x-total-count': '1' }))
+      const second = text(await callTool({ query: 'active=true', fields: 'number', limit: 2, after_sys_id: id(2) }))
+      expect(mockGet.mock.calls[1][1]).toMatchObject({ sysparm_offset: 0, sysparm_query: `active=true^sys_id>${id(2)}^ORDERBYsys_id` })
+      expect(second).toContain(`Records returned: 1 (the first 1 after sys_id ${id(2)} of 1 left after it)`)
+      expect(second).toContain('More: none. This is the last page.')
+    })
+
+    it('refuses after_sys_id with a query that has its own order, or with offset', async () => {
+      for (const args of [{ query: 'ORDERBYnumber', after_sys_id: 'a'.repeat(32) }, { after_sys_id: 'a'.repeat(32), offset: 20 }]) {
+        const result = await callTool(args)
+        expect(result.isError).toBe(true)
+        expect(text(result)).toContain('after_sys_id reads the next records in sys_id order')
+      }
+      expect(mockGet).not.toHaveBeenCalled()
     })
 
     it('without a total, a full page says that more may match', async () => {

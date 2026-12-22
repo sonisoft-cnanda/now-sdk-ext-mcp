@@ -1,0 +1,173 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import {
+  checkQueryFields,
+  describeRecordFileFormat,
+  exportRecords,
+  fieldList,
+  isPolicyRefusal,
+  queryFieldReader,
+  recordFileFormat,
+  RecordFileError,
+} from "@sonisoft/now-sdk-ext-core";
+import { access, constants, lstat, realpath, stat } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { withConnectionRetry } from "../common/connection.js";
+import { annotationsFor } from "../common/annotations.js";
+
+/**
+ * export_records: every record a query matches, written to a file on this machine a page at a time, so that a large
+ * result does not go into the model's context. Returns what was written: how many of how many, the file, and the
+ * first three records. The pages are read by sys_id when the order is its own, so a table that changes during the
+ * read repeats nothing (core's RecordPages).
+ */
+export function registerExportRecordsTool(server: McpServer): void {
+  server.registerTool(
+    "export_records",
+    {
+      annotations: annotationsFor("export_records"),
+      title: "Export Records to a File",
+      description:
+        "Read every record a query matches and write them to a file on the machine this server runs on, a page " +
+        "at a time, instead of returning them. Returns how many were written of how many match, the file's full " +
+        "path, its format and the first three records; read the file in parts (head, grep, jq) rather than all " +
+        "at once. Use it when query_table says more records match than you want in one result.\n\n" +
+        "The file is an absolute path ending in .jsonl (one record per line), .json (one array) or .csv (one " +
+        "header line; a reference is its stored sys_id), in an existing writable directory, and inside the " +
+        "server's NEX_EXPORT_DIR when that is set. An existing file is never overwritten. append adds to an " +
+        "existing .jsonl or .csv, and only on a server with NEX_EXPORT_DIR set. The fields named in query and " +
+        "fields are checked against the table first, as query_table does. Reads only from the instance; the only " +
+        "thing written is the file.",
+      inputSchema: {
+        instance: z
+          .string()
+          .optional()
+          .describe("The ServiceNow instance auth alias. If not provided, falls back to the SN_AUTH_ALIAS environment variable."),
+        table: z.string().describe('The table to read, by name (e.g. "incident", "sys_user").'),
+        query: z.string().optional().describe("An encoded query that selects the records. Omitted: every record of the table."),
+        fields: z
+          .string()
+          .optional()
+          .describe("Comma-separated columns to write. Omitted: every column. Naming them makes the file far smaller."),
+        file: z
+          .string()
+          .min(1)
+          .describe("The file to write: an absolute path ending in .jsonl, .json or .csv. A new file unless append."),
+        append: z
+          .boolean()
+          .default(false)
+          .describe("Add to the .jsonl or .csv file when it exists. Only on a server with NEX_EXPORT_DIR set."),
+        display_value: z.boolean().default(false).describe("Write display values (labels, names) instead of stored values."),
+        page_size: z.number().int().min(1).max(10000).default(1000).describe("Records read per request. Default 1000."),
+        max_records: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Stop after this many records. Omitted: every matching record."),
+        validate: z.boolean().default(true).describe("Check the fields of query and fields against the table first. Default true."),
+      },
+    },
+    async ({ instance, table, query, fields, file, append, display_value, page_size, max_records, validate }) => {
+      try {
+        // Before anything is read: where the records may go.
+        const target = await checkExportFile(file, append);
+        const notChecked: string[] = [];
+        const result = await withConnectionRetry(instance, async snInstance => {
+          if (validate !== false) {
+            try {
+              const check = await checkQueryFields(table, query, fieldList(fields), queryFieldReader(snInstance));
+              if (check.unknown.length) {
+                throw new Error(
+                  check.unknown
+                    .map(entry => `unknown field '${entry.field}' on ${entry.table}${entry.path !== entry.field ? `, in '${entry.path}'` : ""}${entry.suggestion ? ` (did you mean ${entry.suggestion}?)` : ""}`)
+                    .join("; ") + ". Nothing was written. lookup_columns lists the table's columns; validate: false skips the check."
+                );
+              }
+              if (check.schemaError) notChecked.push(`the fields were not checked: ${check.schemaError}`);
+            } catch (error) {
+              if (isPolicyRefusal(error) || (error instanceof Error && error.message.startsWith("unknown field"))) throw error;
+              notChecked.push(`the fields were not checked: ${error instanceof Error ? error.message : "the columns could not be read"}`);
+            }
+          }
+          return exportRecords(snInstance, {
+            table,
+            query: query ?? "",
+            fields: fieldList(fields),
+            displayValue: display_value,
+            pageSize: page_size,
+            maxRecords: max_records,
+            file: target,
+            format: recordFileFormat(target),
+            append,
+          });
+        });
+
+        // Counted by the instance and not returned: records this user may not read. Known only when everything was read.
+        const unreturned = !result.more && result.total !== undefined ? Math.max(result.total - result.read - result.repeated, 0) : 0;
+        const of = result.total === undefined ? "" : result.read > result.total ? ` (${result.total} matched when the read began; the rest were created while it ran)` : ` of ${result.total} matching`;
+        const lines = [
+          `Wrote ${result.written} record${result.written === 1 ? "" : "s"}${of} to ${result.file}`,
+          `Format: ${describeRecordFileFormat(result.format)}. Pages read: ${result.pages}.${fields ? ` Fields: ${fieldList(fields).join(", ")}.` : ""}`,
+          result.more
+            ? `More: ${result.total === undefined ? "more records may match" : `${Math.max(result.total - result.read, 0)} more match`}. Stopped at max_records ${max_records}; raise it, or call export_records again with append to add the rest.`
+            : "More: none. Every matching record this user may read is in the file.",
+        ];
+        if (unreturned) lines.push(`${unreturned} counted by the instance were not returned: records this user may not read.`);
+        if (result.repeated) lines.push(`${result.repeated} record(s) were read twice while the pages were read (the table changed meanwhile) and written once.`);
+        for (const line of notChecked) lines.push(`Not checked: ${line}`);
+        if (result.preview.length) {
+          lines.push(`First ${result.preview.length}:`);
+          for (const record of result.preview) lines.push(JSON.stringify(record));
+        }
+        return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const advice = error instanceof RecordFileError && error.suggestions.length && error.code !== "exists" ? ` ${error.suggestions.join(" ")}` : "";
+        return { content: [{ type: "text" as const, text: `Error exporting records: ${message}${advice}` }], isError: true };
+      }
+    }
+  );
+}
+
+/** Why a file was refused, said to the model. Never names a parameter it could set to get around the server's limits. */
+class ExportFileError extends Error {}
+
+const EXTENSIONS = new Set([".jsonl", ".json", ".csv"]);
+
+/**
+ * Where an export may go: an absolute path ending in .jsonl, .json or .csv, in an existing writable directory, inside
+ * NEX_EXPORT_DIR when that is set. The file holds instance data, so it must not land on a dotfile, a key file or a
+ * script by mistake or by an injected instruction. Adding to an existing file needs NEX_EXPORT_DIR, as replacing an
+ * update set export does, and never follows a link. The same rules as export_update_set.
+ */
+async function checkExportFile(file: string, append: boolean): Promise<string> {
+  const extension = extname(file).toLowerCase();
+  if (!isAbsolute(file) || /[/\\]$/.test(file) || !EXTENSIONS.has(extension)) {
+    throw new ExportFileError("The file must be an absolute path ending in .jsonl, .json or .csv.");
+  }
+  if (append && extension === ".json") throw new ExportFileError("A JSON array cannot be added to: write .jsonl or .csv to add to a file.");
+  const root = process.env.NEX_EXPORT_DIR;
+  let realRoot: string | undefined;
+  if (root !== undefined) {
+    realRoot = isAbsolute(root) ? await realpath(root).catch(() => undefined) : undefined;
+    if (!realRoot || !(await stat(realRoot).then(s => s.isDirectory(), () => false))) {
+      throw new ExportFileError("This server's export directory is misconfigured, so no file will be written until it is fixed.");
+    }
+  } else if (append) {
+    throw new ExportFileError("This server only writes new files. Write the records to a new file.");
+  }
+  const directory = await realpath(dirname(resolve(file))).catch(() => undefined);
+  if (!directory || !(await stat(directory).then(s => s.isDirectory(), () => false))) throw new ExportFileError(`The directory does not exist: ${dirname(file)}.`);
+  if (realRoot) {
+    const within = relative(realRoot, directory);
+    if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) throw new ExportFileError(`The file must be inside the server's export directory, ${realRoot}.`);
+  }
+  if (!(await access(directory, constants.W_OK).then(() => true, () => false))) throw new ExportFileError(`The directory is not writable: ${directory}.`);
+  const path = join(directory, basename(file));
+  const existing = await lstat(path).catch(() => undefined);
+  if (existing && !append) throw new ExportFileError(`${path} already exists, and is not overwritten. Write to a new file.`);
+  if (existing && !existing.isFile()) throw new ExportFileError(`${path} is not a regular file.`);
+  return path;
+}
+
