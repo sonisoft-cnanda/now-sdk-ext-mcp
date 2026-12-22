@@ -57,6 +57,7 @@ describe('lookup_table through MCP', () => {
       '=== Table Search Results ===',
       'Search: "incident"',
       'Found: 2 table(s)',
+      'More: none.',
       '',
       '1. incident (Incident)',
       `   sys_id: ${A}`,
@@ -99,5 +100,24 @@ describe('lookup_table through MCP', () => {
     const failed = await call({ search_term: 'incident', instance: 'nope' });
     expect(failed.isError).toBe(true);
     expect(text(failed)).toBe('Error looking up tables: No credentials found for alias "nope"');
+  });
+});
+
+describe('lookup_table says whether more match', () => {
+  // Core counts the matches (up to the 500 it reads) and takes no offset.
+  it('names how many more when the total is larger than the page', async () => {
+    search.mockResolvedValue({ ...found, total: 40 });
+    expect(text(await call({ search_term: 'incident' }))).toContain('Found: 40 table(s), the 2 nearest shown\nMore: 38 more match. Narrow the query or raise limit.\n');
+  });
+
+  it('says the count is a lower bound when core stopped counting', async () => {
+    search.mockResolvedValue({ ...found, total: 500, truncated: true });
+    expect(text(await call({ search_term: 'incident' }))).toContain('More: at least 498 more match. Narrow the query or raise limit.');
+  });
+
+  it('says none when every match is shown, and when there is none', async () => {
+    expect(text(await call({ search_term: 'incident', limit: 2 }))).toContain('Found: 2 table(s)\nMore: none.\n');
+    search.mockResolvedValue({ term: 'zzz', tables: [], total: 0, truncated: false });
+    expect(text(await call({ search_term: 'zzz' }))).toContain('Found: 0 table(s)\nMore: none.\n');
   });
 });

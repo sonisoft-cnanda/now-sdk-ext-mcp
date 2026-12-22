@@ -211,7 +211,7 @@ describe('workflow reads', () => {
   it('lists activity types and describes one, refusing mixed views', async () => {
     wm.listActivityDefinitions.mockResolvedValue([{ sysId: V, name: 'Approval - User', category: 'Approvals', sysClassName: 'wf_activity_definition' }])
     expect((await call('list_workflow_activity_types', { category: 'Approvals' })).text).toContain('- Approval - User')
-    expect(wm.listActivityDefinitions).toHaveBeenCalledWith({ category: 'Approvals', includeDesigner: true })
+    expect(wm.listActivityDefinitions).toHaveBeenCalledWith({ category: 'Approvals', includeDesigner: true, limit: 500 })
     expect((await call('list_workflow_activity_types', { include_script: true })).isError).toBe(true)
     expect((await call('list_workflow_activity_types', { type: 'x', include_script: true, usage_sample: 5 })).isError).toBe(true)
   })
@@ -225,5 +225,35 @@ describe('data fence', () => {
     const tag = (t: string) => /^\[data ([0-9a-f]{12})\]/.exec(t)?.[1]
     expect(tag(one)).not.toBe(tag(two))
     expect(one.trimEnd().endsWith(`[end ${tag(one)}] End of workflow content read from the instance.`)).toBe(true)
+  })
+})
+
+describe('workflow lists say whether more may match', () => {
+  const workflows = (n: number) => Array.from({ length: n }, (_unused, i) => ({ sysId: String(i).padStart(32, '0'), name: `Wf ${i}`, table: 'incident', description: '' }))
+  const types = (n: number) => Array.from({ length: n }, (_unused, i) => ({ sysId: String(i).padStart(32, '0'), name: `Type ${i}`, category: 'Utilities', sysClassName: 'wf_activity_definition' }))
+
+  it('list_workflows: a full page may have more (no total, no offset); a short one does not', async () => {
+    wm.findWorkflows.mockResolvedValue(workflows(3))
+    expect((await call('list_workflows', { limit: 3 })).text).toMatch(/\nMore: more may match \(the result reached limit 3\)\. Narrow with name or table, or raise limit \(max 500\)\.$/)
+    wm.findWorkflows.mockResolvedValue(workflows(49))
+    expect((await call('list_workflows', {})).text).toMatch(/\nMore: none\.$/)
+  })
+
+  it('list_workflow_activity_types: core\'s cap of 500, said after the fence', async () => {
+    wm.listActivityDefinitions.mockResolvedValue(types(500))
+    expect((await call('list_workflow_activity_types', {})).text).toMatch(/\[end [0-9a-f]{12}\][^\n]*\nMore: more may match \(the result reached limit 500\)\. Narrow with name, category or core_only\.$/)
+    wm.listActivityDefinitions.mockResolvedValue(types(2))
+    expect((await call('list_workflow_activity_types', {})).text).toMatch(/\[end [0-9a-f]{12}\][^\n]*\nMore: none\.$/)
+  })
+
+  it('list_workflow_activity_types usage: the JSON keeps its keys and adds more and total', async () => {
+    wm.getActivityUsage.mockResolvedValue({ definitionSysId: V, definitionName: 'Timer', publishedActivities: 40, sampled: 5, fields: [] })
+    const sampled = (await call('list_workflow_activity_types', { type: 'Timer', usage_sample: 5 })).text
+    expect(sampled).toContain('"publishedActivities": 40')
+    expect(sampled).toContain('"sampled": 5')
+    expect(sampled).toContain('"more": true')
+    expect(sampled).toContain('"total": 40')
+    wm.getActivityUsage.mockResolvedValue({ definitionSysId: V, definitionName: 'Timer', publishedActivities: 3, sampled: 3, fields: [] })
+    expect((await call('list_workflow_activity_types', { type: 'Timer', usage_sample: 5 })).text).toContain('"more": false')
   })
 })

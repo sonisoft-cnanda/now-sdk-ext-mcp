@@ -3,6 +3,7 @@ import { z } from "zod";
 import { InstanceDiscovery } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage, nextPage } from "../common/more-line.js";
 
 /**
  * Registers the list_instance_tables tool on the MCP server.
@@ -67,7 +68,7 @@ export function registerListInstanceTablesTool(server: McpServer): void {
           .int()
           .min(0)
           .optional()
-          .describe("Offset for pagination (skip this many records)."),
+          .describe("Offset for pagination (skip this many records). Pass the offset the previous page names under 'More:'."),
       },
     },
     async ({ instance, name_prefix, scope, extendable_only, query, limit, offset }) => {
@@ -114,6 +115,9 @@ export function registerListInstanceTablesTool(server: McpServer): void {
 
         lines.push("");
         lines.push(`=== ${tables.length} table(s) returned ===`);
+        // Core returns no total, so only a full page says more may match.
+        const next = (offset ?? 0) + tables.length;
+        lines.push(moreFromPage(tables.length, limit, nextPage("list_instance_tables", next), next).line);
 
         return {
           content: [{ type: "text" as const, text: lines.join("\n") }],
@@ -181,9 +185,15 @@ export function registerListPluginsTool(server: McpServer): void {
           .max(500)
           .default(50)
           .describe("Maximum number of plugins to return. Default is 50."),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Offset for pagination (skip this many records). Pass the offset the previous page names under 'More:'."),
       },
     },
-    async ({ instance, name_prefix, active_only, query, limit }) => {
+    async ({ instance, name_prefix, active_only, query, limit, offset }) => {
       try {
         const plugins = await withConnectionRetry(
           instance,
@@ -194,6 +204,7 @@ export function registerListPluginsTool(server: McpServer): void {
               activeOnly: active_only,
               query,
               limit,
+              offset,
             });
           }
         );
@@ -220,6 +231,9 @@ export function registerListPluginsTool(server: McpServer): void {
 
         lines.push("");
         lines.push(`=== ${plugins.length} plugin(s) returned ===`);
+        // Core returns no total, so only a full page says more may match.
+        const next = (offset ?? 0) + plugins.length;
+        lines.push(moreFromPage(plugins.length, limit, nextPage("list_plugins", next), next).line);
 
         return {
           content: [{ type: "text" as const, text: lines.join("\n") }],

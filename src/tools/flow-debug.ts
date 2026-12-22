@@ -15,6 +15,7 @@ import {
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage } from "../common/more-line.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { instanceParam } from "./working-set.js";
 
@@ -528,7 +529,10 @@ export function registerListFlowDebugSessionsTool(server: McpServer): void {
         const sessions = await withConnectionRetry(instance, (sn) =>
           new FlowDebugger(sn).listSessions({ ...(created_by ? { createdBy: created_by } : {}), limit: limit ?? 50 })
         );
-        if (sessions.length === 0) return text(["No open debug runs."]);
+        // Core returns no total and takes no offset, so only a full list says older open runs may exist.
+        const max = limit ?? 50;
+        const more = moreFromPage(sessions.length, max, max >= 500 ? "Older open runs are left out: narrow with created_by." : "Older open runs are left out: raise limit (max 500) or narrow with created_by.").line;
+        if (sessions.length === 0) return text(["No open debug runs.", more]);
         const rows = sessions.map(
           (s) => `- ${clean(s.contextId)} ${clean(s.state)} since ${clean(s.createdOn)} by ${clean(s.createdBy)}: ${clean(s.flowName)}`
         );
@@ -536,6 +540,7 @@ export function registerListFlowDebugSessionsTool(server: McpServer): void {
           `${sessions.length} open debug run(s), newest first:`,
           dataBlock(rows.join("\n"), "Open debug runs", "a lower limit or created_by"),
           "End one with debug_flow_cancel.",
+          more,
         ]);
       } catch (error) {
         return failure("list_flow_debug_sessions", error, false);

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CodeSearch } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage } from "../common/more-line.js";
 
 /**
  * Registers the code_search tool on the MCP server.
@@ -81,7 +82,10 @@ export function registerCodeSearchTool(server: McpServer): void {
         limit: z
           .number()
           .optional()
-          .describe("Maximum number of results to return."),
+          .describe(
+            "Maximum number of records to return (a record matching in several fields counts once). " +
+              "No default: when omitted the instance applies its own. The search reports no total and takes no offset."
+          ),
       },
     },
     async ({
@@ -148,6 +152,17 @@ export function registerCodeSearchTool(server: McpServer): void {
               "`list_code_search_tables` to verify which tables are being searched."
           );
         }
+
+        // The search returns no total and takes no offset. limit counts records, and a record can match in several
+        // fields, each a result here: so records are counted, as the CLI does. Without a limit the instance applies
+        // its own, which this cannot see.
+        const records = new Set(results.map((result) => `${result.table}\u0000${result.name}`)).size;
+        lines.push("");
+        lines.push(limit
+          ? moreFromPage(records, limit, "Raise limit, or narrow the search with search_group, table or current_app.").line
+          : results.length
+            ? "More: unknown. No limit was given, so the instance applied its own cap, which the search does not report. Pass limit to be told whether more match."
+            : "More: none.");
 
         return {
           content: [
@@ -245,6 +260,8 @@ export function registerListCodeSearchGroupsTool(server: McpServer): void {
 
         lines.push("");
         lines.push(`=== ${groups.length} group(s) found ===`);
+        // Core returns no total and takes no offset, so only a full page says more may match.
+        lines.push(moreFromPage(groups.length, limit, "Raise limit.").line);
         lines.push("");
         lines.push(
           "Tip: Use the group name as `search_group` in `code_search`. " +

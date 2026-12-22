@@ -897,3 +897,50 @@ describe('get_flow_logs tool', () => {
     })
   })
 })
+
+// ============================================================
+// get_flow_logs: core returns no total, so a full read is the only sign the run wrote more
+// ============================================================
+
+describe('get_flow_logs says whether the run may have more entries', () => {
+  let server: McpServer
+  let client: Client
+  const CONTEXT = 'b2c3d4e5f6789012345678abcdef0123'
+  const textOf = (result: any) => (result.content as any[])[0].text as string
+  const logs = (n: number) => ({
+    success: true, contextId: CONTEXT, rawResponse: [],
+    entries: Array.from({ length: n }, (_unused, i) => ({ sysId: `s${i}`, level: '2', message: `Step ${i}`, action: 'a', operation: 'run', order: String(i), createdOn: '', createdBy: '' })),
+  })
+
+  beforeEach(async () => {
+    jest.clearAllMocks()
+    mockWithConnectionRetry.mockImplementation(async (_alias: any, operation: any) => operation({}))
+    server = new McpServer({ name: "test-server", version: "1.0.0" })
+    registerGetFlowLogsTool(server)
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    client = new Client({ name: "test-client", version: "1.0.0" })
+    await client.connect(clientTransport)
+  })
+  afterEach(async () => { await client.close(); await server.close() })
+
+  it('a full read says more may exist, and which end was left out', async () => {
+    mockGetFlowLogs.mockResolvedValue(logs(5))
+    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT, limit: 5 } })))
+      .toMatch(/\n\nMore: more may match \(the result reached limit 5\)\. The newest entries are left out: .*order_direction "desc".*$/)
+    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT, limit: 5, order_direction: 'desc' } })))
+      .toMatch(/More: more may match \(the result reached limit 5\)\. The oldest entries are left out/)
+  })
+
+  it('a short read, against the default limit of 100 too, says none', async () => {
+    mockGetFlowLogs.mockResolvedValue(logs(4))
+    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT, limit: 5 } }))).toMatch(/\n\nMore: none\.$/)
+    mockGetFlowLogs.mockResolvedValue(logs(99))
+    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT } }))).toMatch(/\n\nMore: none\.$/)
+  })
+
+  it('a failed read says nothing about more', async () => {
+    mockGetFlowLogs.mockResolvedValue({ ...logs(0), success: false, errorMessage: 'denied' })
+    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT } }))).not.toContain('More:')
+  })
+})

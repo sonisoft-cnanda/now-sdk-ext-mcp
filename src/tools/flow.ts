@@ -9,6 +9,7 @@ import {
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage } from "../common/more-line.js";
 
 /**
  * Instance parameter description shared across flow tools.
@@ -978,7 +979,7 @@ function mapLogLevel(level: string): string {
   }
 }
 
-function formatFlowLogs(result: FlowLogResult): string {
+function formatFlowLogs(result: FlowLogResult, limit: number, order: "asc" | "desc"): string {
   const lines: string[] = [];
   lines.push("=== Flow Execution Logs ===");
   lines.push(`Context ID: ${result.contextId}`);
@@ -1005,6 +1006,18 @@ function formatFlowLogs(result: FlowLogResult): string {
   if (result.errorMessage) {
     lines.push("");
     lines.push(`Error: ${result.errorMessage}`);
+  }
+
+  // Core returns no total and takes no offset, so a read that came back full is the only sign the run wrote more.
+  if (result.success !== false) {
+    lines.push("");
+    lines.push(moreFromPage(
+      result.entries.length,
+      limit,
+      order === "desc"
+        ? "The oldest entries are left out: raise limit, or read sys_flow_log with query_table (context=<context_id>), which pages."
+        : "The newest entries are left out: raise limit, pass order_direction \"desc\" to see them first, or read sys_flow_log with query_table (context=<context_id>), which pages."
+    ).line);
   }
 
   return lines.join("\n");
@@ -1151,7 +1164,7 @@ export function registerGetFlowLogsTool(server: McpServer): void {
         limit: z
           .number()
           .optional()
-          .describe("Maximum number of log entries to return. Default: 100."),
+          .describe("Maximum number of log entries to return. Default: 100. The output says when the run may have more."),
         order_direction: z
           .enum(["asc", "desc"])
           .optional()
@@ -1177,7 +1190,7 @@ export function registerGetFlowLogsTool(server: McpServer): void {
 
         return {
           content: [
-            { type: "text" as const, text: formatFlowLogs(result) },
+            { type: "text" as const, text: formatFlowLogs(result, limit ?? 100, order_direction ?? "asc") },
           ],
         };
       } catch (error) {

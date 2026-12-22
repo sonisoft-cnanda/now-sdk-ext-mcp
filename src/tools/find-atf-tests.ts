@@ -6,6 +6,7 @@ import {
   isRetryableResponse,
 } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage, moreFromTotal, nextPage, totalFromHeaders } from "../common/more-line.js";
 
 interface ATFTestRecord {
   sys_id: string;
@@ -74,10 +75,16 @@ export function registerFindAtfTestsTool(server: McpServer): void {
           .min(1)
           .max(100)
           .default(25)
-          .describe("Maximum number of tests to return. Default is 25."),
+          .describe("Maximum number of tests to return. Default is 25. The output says how many match in all."),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .default(0)
+          .describe("Skip this many matching tests: the page to read. Pass the offset the previous page names under 'More:'."),
       },
     },
-    async ({ instance, search_term, category, active, limit }) => {
+    async ({ instance, search_term, category, active, limit, offset }) => {
       try {
         const response = await withConnectionRetry(
           instance,
@@ -97,13 +104,15 @@ export function registerFindAtfTestsTool(server: McpServer): void {
               encodedQuery = `active=${active}`;
               if (category) encodedQuery += `^category=${category}`;
             }
-            encodedQuery += "^ORDERBYname";
+            // sys_id after name, so tests with the same name keep one order and pages neither repeat nor skip.
+            encodedQuery += "^ORDERBYname^ORDERBYsys_id";
 
             const queryParams: Record<string, string | number> = {
               sysparm_query: encodedQuery,
               sysparm_fields:
                 "sys_id,name,description,active,category,sys_updated_on",
               sysparm_limit: limit,
+              sysparm_offset: offset,
               sysparm_display_value: "false",
             };
 
@@ -142,7 +151,13 @@ export function registerFindAtfTestsTool(server: McpServer): void {
         if (category) searchInfo.push(`Category: "${category}"`);
         searchInfo.push(`Active: ${active}`);
         lines.push(searchInfo.join(" | "));
-        lines.push(`Found: ${tests.length} test(s)`);
+        // X-Total-Count decides whether more match, not the row count: rows the user may not read are dropped after
+        // counting, so a short page is not the end.
+        const total = totalFromHeaders(response.headers);
+        lines.push(`Found: ${tests.length} test(s)${total === undefined ? "" : ` of ${total} matching`}`);
+        lines.push(total === undefined
+          ? moreFromPage(tests.length, limit, nextPage("find_atf_tests", offset + tests.length), offset + tests.length).line
+          : moreFromTotal("find_atf_tests", tests.length, total, offset).line);
 
         if (tests.length === 0) {
           lines.push("");

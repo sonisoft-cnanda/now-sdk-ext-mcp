@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ScopeManager } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage } from "../common/more-line.js";
 
 /**
  * Registers the get_current_scope tool on the MCP server.
@@ -234,7 +235,7 @@ export function registerListScopedAppsTool(server: McpServer): void {
             content: [
               {
                 type: "text" as const,
-                text: "No scoped applications found matching the criteria.",
+                text: "No scoped applications found matching the criteria.\nMore: none.",
               },
             ],
           };
@@ -256,6 +257,8 @@ export function registerListScopedAppsTool(server: McpServer): void {
             ""
           );
         }
+        // Core returns no total and takes no offset, so only a full page says more may match.
+        lines.push(moreFromPage(apps.length, limit, "Narrow the query (e.g. nameLIKE or scopeSTARTSWITH) or raise limit (max 200).").line);
 
         return {
           content: [

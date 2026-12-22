@@ -12,6 +12,7 @@ import {
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage } from "../common/more-line.js";
 import { instanceParam } from "./working-set.js";
 import { clean, cleanMessage, dataBlock as sharedDataBlock, text } from "../common/tool-text.js";
 
@@ -64,6 +65,8 @@ export function registerListWorkflowsTool(server: McpServer): void {
         const workflows = await withConnectionRetry(instance, (sn) =>
           new WorkflowManager(sn).findWorkflows({ name, table, limit: limit ?? 50 })
         );
+        // Core returns no total and takes no offset, so only a full page says more may match.
+        const more = moreFromPage(workflows.length, limit ?? 50, "Narrow with name or table, or raise limit (max 500).").line;
         return text([
           `${workflows.length} workflow(s)`,
           ...workflows.map(
@@ -74,6 +77,7 @@ export function registerListWorkflowsTool(server: McpServer): void {
                   `${w.checkedOutVersion.byCurrentUser ? " (you)" : ""}`
                 : "")
           ),
+          more,
         ]);
       } catch (error) {
         return errorText("list_workflows", error);
@@ -270,6 +274,9 @@ export function registerValidateWorkflowTool(server: McpServer): void {
   );
 }
 
+/** The most activity types core reads for a listing (its own default, passed so the cap is known here). */
+const ACTIVITY_TYPE_CAP = 500;
+
 export function registerListWorkflowActivityTypesTool(server: McpServer): void {
   server.registerTool(
     "list_workflow_activity_types",
@@ -299,16 +306,25 @@ export function registerListWorkflowActivityTypesTool(server: McpServer): void {
       try {
         if (!type && (include_script || usage_sample)) throw new Error("The script and usage views describe one activity type: name the type.");
         if (include_script && usage_sample) throw new Error("The script and usage views are separate: ask for one at a time.");
-        const body = await withConnectionRetry(instance, async (sn) => {
+        // The More line is ours, not instance content: it goes after the fence, not inside it.
+        const { body, more } = await withConnectionRetry(instance, async (sn): Promise<{ body: string; more?: string }> => {
           const wm = new WorkflowManager(sn);
           if (!type) {
-            const types = await wm.listActivityDefinitions({ name, category, includeDesigner: core_only !== true });
-            return [`${types.length} activity type(s)`, ...types.map((t) => `- ${clean(t.name)} (${clean(t.sysId)}) [${clean(t.category)}] ${clean(t.sysClassName)}`)].join("\n");
+            const types = await wm.listActivityDefinitions({ name, category, includeDesigner: core_only !== true, limit: ACTIVITY_TYPE_CAP });
+            return {
+              body: [`${types.length} activity type(s)`, ...types.map((t) => `- ${clean(t.name)} (${clean(t.sysId)}) [${clean(t.category)}] ${clean(t.sysClassName)}`)].join("\n"),
+              // Core reads at most this many, returns no total and takes no offset.
+              more: moreFromPage(types.length, ACTIVITY_TYPE_CAP, "Narrow with name, category or core_only.").line,
+            };
           }
-          if (usage_sample) return JSON.stringify(await wm.getActivityUsage(type, { sampleSize: usage_sample }), null, 2);
-          return JSON.stringify(await wm.getActivityDefinition(type, { includeScript: include_script === true }), null, 2);
+          if (usage_sample) {
+            // A sample: publishedActivities is how many there are in all, so whether the sample left some out is known.
+            const usage = await wm.getActivityUsage(type, { sampleSize: usage_sample });
+            return { body: JSON.stringify({ ...usage, more: usage.sampled < usage.publishedActivities, total: usage.publishedActivities }, null, 2) };
+          }
+          return { body: JSON.stringify(await wm.getActivityDefinition(type, { includeScript: include_script === true }), null, 2) };
         });
-        return text([dataBlock(body, "a narrower name or category, a smaller usage sample, or without the script")]);
+        return text([dataBlock(body, "a narrower name or category, a smaller usage sample, or without the script"), ...(more ? [more] : [])]);
       } catch (error) {
         return errorText("list_workflow_activity_types", error);
       }

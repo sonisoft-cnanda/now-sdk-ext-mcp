@@ -69,7 +69,7 @@ describe('lookup_columns through MCP', () => {
   it('lists every column without a search term, up to the limit, and says when there are more', async () => {
     expect(text(await call({ table: 'incident' }))).toContain('Found: 5 column(s)\n');
     const limited = text(await call({ table: 'incident', limit: 2 }));
-    expect(limited).toContain('Found: 5 column(s), showing the first 2; raise limit or narrow the search for the rest');
+    expect(limited).toContain('Found: 5 column(s), showing the first 2\nMore: 3 more match. Narrow the query or raise limit.\n');
     expect(limited).toContain('2. incident_state');
     expect(limited).not.toContain('3. number');
   });
@@ -116,5 +116,19 @@ describe('lookup_columns through MCP', () => {
     const result = await call({ table: 'incident' });
     expect(result.isError).toBe(true);
     expect(text(result)).toBe('Error looking up columns: socket hang up');
+  });
+});
+
+describe('lookup_columns says whether more match', () => {
+  // Every column is read, so the total is always known: the cap is this tool's own, with no offset.
+  it('names how many more when the matches are more than the limit', async () => {
+    expect(text(await call({ table: 'incident', limit: 2 }))).toContain('More: 3 more match. Narrow the query or raise limit.');
+    expect(text(await call({ table: 'incident', search_term: 'state', limit: 1 }))).toContain('Found: 2 column(s), showing the first 1\nMore: 1 more match.');
+  });
+
+  it('says none when every match is shown, including exactly limit of them', async () => {
+    expect(text(await call({ table: 'incident' }))).toContain('Found: 5 column(s)\nMore: none.\n');
+    expect(text(await call({ table: 'incident', limit: 5 }))).toContain('Found: 5 column(s)\nMore: none.\n');
+    expect(text(await call({ table: 'incident', search_term: 'zzz' }))).toContain('Found: 0 column(s)\nMore: none.\n');
   });
 });
