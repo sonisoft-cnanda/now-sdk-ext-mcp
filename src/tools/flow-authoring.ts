@@ -12,11 +12,13 @@ import {
   FlowRecordTester,
   FlowRemover,
   FlowSafeEdit,
+  FlowUpdater,
   FlowWhy,
   redactMessage,
   toCreateManifest,
   type CreateFlowFromManifestResult,
   type FlowCheck,
+  type FlowDefinitionReadResult,
   type FlowManifest,
   type FlowManifestUpdateResult,
   type FlowTestOutcome,
@@ -172,12 +174,31 @@ export function registerCreateFlowTool(server: McpServer): void {
 
 // ---------------------------------------------------------------- update
 
-function planBlock(result: FlowManifestUpdateResult): string {
-  // core's change entries for subflow inputs and outputs carry no field type: mask password-typed (or untyped) values first.
+type ServiceNowConnection = Parameters<Parameters<typeof withConnectionRetry>[1]>[0];
+
+/**
+ * The flow's saved definition, read once (READ_ONLY GETs: the flow's sys_hub_flow row for its scope, then
+ * readFlowDefinition) so the planned changes can be masked by field type: core's change entries carry no type. A
+ * failed or refused read gives undefined, and then a step input value is masked unless the plan's patch carries its type;
+ * it never fails the tool.
+ */
+async function savedDefinition(sn: ServiceNowConnection, flow: string): Promise<FlowDefinitionReadResult | undefined> {
+  try {
+    const target = await new FlowUpdater(sn).resolveTarget(flow);
+    const read = await new FlowAuthoringManager(sn).readFlowDefinition(target.sysId, target.scope);
+    return read?.success ? read : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function planBlock(result: FlowManifestUpdateResult, saved: FlowDefinitionReadResult | undefined): string {
+  // core's change entries carry no field type: mask password-typed (or untyped) values first.
   const changes = maskFlowChanges({
     changes: result.changes as unknown as Record<string, unknown>[],
     plan: result.plan,
     definition: result.definition,
+    saved,
   });
   return jsonBlock({ changes: changes.value, keptSteps: result.keptSteps, keptValues: result.keptValues }, "Planned changes", {
     indent: 1,
@@ -214,15 +235,20 @@ export function registerPlanFlowUpdateTool(server: McpServer): void {
       const refusal = manifestRefusal("plan_flow_update", manifest);
       if (refusal) return refusal;
       try {
-        const result = await withConnectionRetry(instance, (sn) =>
-          new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, { preview: true, allowPublished: allow_published === true })
-        );
+        const { result, saved } = await withConnectionRetry(instance, async (sn) => {
+          // The saved definition the plan is made against, for the field types of the changed inputs.
+          const saved = await savedDefinition(sn, flow);
+          return {
+            result: await new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, { preview: true, allowPublished: allow_published === true }),
+            saved,
+          };
+        });
         return text([
           `Plan for ${clean(result.flow.name)} (${clean(result.flow.sysId)}, ${clean(result.flow.status)}${result.flow.active ? ", active" : ""}): ` +
             (result.unchanged ? "no differences, update_flow would write nothing." : `${result.changes.length} change(s).`) +
             " Nothing was locked or written.",
           ...warningLines(result.warnings),
-          planBlock(result),
+          planBlock(result, saved),
         ]);
       } catch (error) {
         return failureFor("plan_flow_update", error);
@@ -272,26 +298,31 @@ export function registerUpdateFlowTool(server: McpServer): void {
       const refusal = manifestRefusal("update_flow", manifest);
       if (refusal) return refusal;
       try {
-        const out = await withConnectionRetry<Guarded<FlowManifestUpdateResult>>(
+        const out = await withConnectionRetry<Guarded<{ updated: FlowManifestUpdateResult; saved?: FlowDefinitionReadResult }>>(
           instance,
           async (sn) => {
             const refused = preview ? undefined : await expectedUpdateSetRefusal(sn, update_set);
             if (refused) return { refused };
+            // Read before the write: the definition the plan is made against (a write can shift step orders).
+            const saved = await savedDefinition(sn, flow);
             return {
-              result: await new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, {
-                preview: preview === true,
-                allowPublished: allow_published === true,
-              }),
+              result: {
+                updated: await new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, {
+                  preview: preview === true,
+                  allowPublished: allow_published === true,
+                }),
+                saved,
+              },
             };
           },
           { retry: false }
         );
         if ("refused" in out) return failure([`Error (update_flow): ${out.refused}`]);
-        const result = out.result;
+        const { updated: result, saved } = out.result;
         const name = `${clean(result.flow.name)} (${clean(result.flow.sysId)})`;
         if (result.unchanged) return text([`No differences for ${name}: nothing was locked or written.`, ...warningLines(result.warnings)]);
         if (result.preview) {
-          return text([`Preview for ${name}: ${result.changes.length} change(s). Nothing was locked or written.`, ...warningLines(result.warnings), planBlock(result)]);
+          return text([`Preview for ${name}: ${result.changes.length} change(s). Nothing was locked or written.`, ...warningLines(result.warnings), planBlock(result, saved)]);
         }
         const runtime = result.runtime
           ? [
@@ -308,7 +339,7 @@ export function registerUpdateFlowTool(server: McpServer): void {
           ...runtime,
           ...captureLines(result.capture, result.captureContext),
           ...warningLines(result.warnings),
-          planBlock(result),
+          planBlock(result, saved),
         ]);
       } catch (error) {
         return failureFor("update_flow", error, { mayHaveWritten: preview !== true });
