@@ -133,7 +133,7 @@ export function jsonBlock(value: unknown, what: string, options: JsonBlockOption
     `the document above is INCOMPLETE and not valid JSON: do not pass it back${passBack}. Ask for a narrower view, ` +
     options.narrower;
   const note = redacted
-    ? `${redacted} credential-like value(s) (a key or input named like password, token, secret, api key, ..., a password field, an exported value whose type cannot be verified, or a planned change marked sensitive by the flow planner) were ` +
+    ? `${redacted} credential-like value(s) (a key or input named like password, token, secret, api key, ..., a password field, a value whose field type is unknown, or a planned change marked sensitive by the flow planner) were ` +
       `replaced with "${REDACTED}" before this was returned. Do not pass this document back${passBack} as it is: the ` +
       `placeholder would be saved in place of the real value. Replace each "${REDACTED}" with the real value, or leave ` +
       "that part out, first.\n"

@@ -1,11 +1,22 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { ActionDesigner, isPolicyRefusal, validateActionDefinition, type ActionDefinition, type ActionSaveResult } from "@sonisoft/now-sdk-ext-core";
+import { ActionDesigner, isPolicyRefusal, maskSensitiveOutputs, validateActionDefinition, type ActionDefinition, type ActionSaveResult } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { jsonBlock } from "../common/structured-redaction.js";
-import { SCOPE_ID, SYS_ID, captureLines, expectedUpdateSetRefusal, failure, failureFor, jsonObject, updateSetParam } from "../common/flow-authoring-text.js";
+import {
+  OPTIONAL_UPDATE_SET,
+  SCOPE_ID,
+  SYS_ID,
+  captureLines,
+  expectedUpdateSetRefusal,
+  failure,
+  failureFor,
+  jsonObject,
+  redactedInputRefusal,
+  updateSetParam,
+} from "../common/flow-authoring-text.js";
 import { instanceParam } from "./working-set.js";
 
 /**
@@ -22,7 +33,7 @@ const DEFINITION_SHAPE =
   "A full action definition (JSON object): {name, description, inputs: [{name, type, ...}], outputs: [...], steps: [{cid, " +
   "step_type, inputs, outputs, extended_inputs, extended_outputs}]}. step_type comes from list_flow_action_step_types. Inside a " +
   "step, an action input is {{action.<name>}}; an action output takes a step output as {{step[<cid>].<output>}}.";
-const NEVER_SWITCHES = "The update set is never switched by this tool: select an In progress set first (set_current_update_set).";
+const SAVE_REQUIREMENTS = "Replace all [redacted] placeholders before saving. " + OPTIONAL_UPDATE_SET;
 
 function saveLines(verb: string, r: ActionSaveResult): string[] {
   return [
@@ -134,10 +145,12 @@ export function registerCreateFlowActionTool(server: McpServer): void {
         `Create a custom Flow Designer action from a full definition, saved as Action Designer saves it (once, never retried), ` +
         `then read back and compared, and its update-set capture checked. ${DEFINITION_SHAPE} Check it first with ` +
         "validate_flow_action_definition. A failure after the action record exists leaves it in place and names it. Needs " +
-        `execute: an action carries script steps. ${NEVER_SWITCHES}`,
+        `execute: an action carries script steps. ${SAVE_REQUIREMENTS}`,
       inputSchema: { instance: instanceParam, scope: scopeParam, definition: jsonObject("The full definition."), update_set: updateSetParam },
     },
     async ({ instance, scope, definition, update_set }) => {
+      const refusal = redactedInputRefusal("create_flow_action", "definition", definition);
+      if (refusal) return refusal;
       try {
         const out = await withConnectionRetry(
           instance,
@@ -164,11 +177,10 @@ export function registerUpdateFlowActionTool(server: McpServer): void {
       annotations: annotationsFor("update_flow_action"),
       title: "Update Flow Action",
       description:
-        "Replace a custom action's definition with a full document: start from get_flow_action_definition (with any " +
-        "\"[redacted]\" placeholder replaced by the real value, or it is saved as the placeholder) and change only " +
+        "Replace a custom action's definition with a full document: start from get_flow_action_definition and change only " +
         "name, description, inputs, outputs or steps (state, snapshots, status ids and reserved __ outputs must stay). Preview " +
         "with validate_flow_action_definition. Saved once, never retried, read back and compared, capture checked. Needs " +
-        `execute: an action carries script steps. A published action changes for flows only once activated again. ${NEVER_SWITCHES}`,
+        `execute: an action carries script steps. A published action changes for flows only once activated again. ${SAVE_REQUIREMENTS}`,
       inputSchema: {
         instance: instanceParam,
         sys_id: actionParam,
@@ -177,6 +189,8 @@ export function registerUpdateFlowActionTool(server: McpServer): void {
       },
     },
     async ({ instance, sys_id, definition, update_set }) => {
+      const refusal = redactedInputRefusal("update_flow_action", "definition", definition);
+      if (refusal) return refusal;
       try {
         const out = await withConnectionRetry(
           instance,
@@ -232,14 +246,14 @@ export function registerTestFlowActionTool(server: McpServer): void {
       title: "Test Flow Action",
       description:
         "Test-run a custom action with inputs, as Action Designer's Test button does. IMPORTANT: its steps really run (scripts " +
-        "execute, records change). Only when the user asked. With wait, reports the output count, not values: runtime " +
-        "output types are unavailable, so even a neutral name could hide a password. " +
+        "execute, records change). Only when the user asked. With wait, returns the outputs; password-typed, credential-named " +
+        "and undeclared ones show [redacted]. " +
         "execute_action runs a published action instead.",
       inputSchema: {
         instance: instanceParam,
         sys_id: actionParam,
         inputs: jsonObject("Input values by input name."),
-        wait: z.boolean().optional().describe("Wait for completion and report the output count only. Default false."),
+        wait: z.boolean().optional().describe("Wait for completion and read the outputs. Default false."),
         timeout_seconds: z.number().int().min(1).max(600).optional().describe("With wait. Default 45. The run is never cancelled."),
       },
     },
@@ -254,10 +268,14 @@ export function registerTestFlowActionTool(server: McpServer): void {
         if (r.status === "dispatched") {
           return text([`Test of ${sys_id} dispatched, context ${context}. Check it with get_flow_context_status.`]);
         }
-        // Core 6.22 drops output types. A separate definition read need not match the version tested.
+        // Classified by core from the definition that was sent to run; everything is masked when it says nothing.
+        const outputs = maskSensitiveOutputs(r.outputs, r.sensitiveOutputs) ?? {};
         return text([
           `Test of ${sys_id} completed (read back from sys_flow_context ${context}).`,
-          `${Object.keys(r.outputs ?? {}).length} output(s). Values withheld because runtime output types are unavailable.`,
+          jsonBlock(outputs, "Action outputs", {
+            alreadyRedacted: (r.sensitiveOutputs ?? Object.keys(outputs)).length,
+            narrower: "read the run's values with get_flow_execution_details",
+          }),
         ]);
       } catch (error) {
         return testFailure(error);
@@ -274,7 +292,7 @@ export function registerDeleteFlowActionTool(server: McpServer): void {
       title: "Delete Flow Action",
       description:
         "IMPORTANT: PERMANENTLY DELETES a custom action, then verifies the action is gone. The step instance check is " +
-        "best effort: an empty list does not prove none remain. " +
+        "best effort: the result says when it could not be done. " +
         "Flows that use it break. The platform records the delete in your current update set (never switched by this tool). " +
         "Only when the user asked; read it first with get_flow_action_definition.",
       inputSchema: {
@@ -291,7 +309,9 @@ export function registerDeleteFlowActionTool(server: McpServer): void {
           `Deleted custom action ${clean(r.sysId)} (scope ${clean(r.scope)}): read back as gone.`,
           r.stepInstancesRemaining.length
             ? `Step instances still pointing at it: ${r.stepInstancesRemaining.map(clean).join(", ")}.`
-            : "No step instances were reported. The check may have failed; verify sys_hub_step_instance for the action and its snapshots.",
+            : r.stepInstancesChecked === true
+              ? "No step instances point at it any more."
+              : "Step instances could NOT be checked: some may remain. Verify sys_hub_step_instance for the action and its snapshots.",
           ...(r.warnings.length ? [`Warnings: ${r.warnings.slice(0, 10).map(cleanMessage).join(" | ")}`] : []),
         ]);
       } catch (error) {

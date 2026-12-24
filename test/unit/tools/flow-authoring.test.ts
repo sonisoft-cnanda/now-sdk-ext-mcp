@@ -31,10 +31,11 @@ const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js'
 // The real offline planner: the change entries a subflow input update produces are tested in core's own shape.
 const { planFlowUpdate, maskSensitiveChanges } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowUpdatePlanner.js')
 
+const { maskSensitiveOutputs } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowSensitivity.js')
 const { exportDefinitionToManifest, toCreateManifest } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowManifestExporter.js')
 
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
-  maskSensitiveChanges, isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
+  maskSensitiveChanges, maskSensitiveOutputs, isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
   FlowAuthoringManager: ctor(authoring), FlowManifestUpdater: ctor(updater), FlowUpdater: ctor(flowUpdater), FlowManifestExporter: ctor(exporter),
   FlowPublisher: ctor(publisher), FlowHealth: ctor(health), FlowWhy: ctor(why), FlowExecutionReporter: ctor(reporter),
   FlowRecordTester: ctor(tester), FlowExecutionSettings: ctor(settings), FlowCopier: ctor(copier), FlowRemover: ctor(remover),
@@ -290,17 +291,16 @@ describe('export_flow', () => {
         { name: 'table', value: 'incident' }, { name: 'condition', value: 'priority=1^EQ' }, pin('trigger'),
       ] }],
       actionInstances: [
-        { order: 1, name: 'Notify', inputs: [pin('action')] },
+        { order: 1, name: 'Notify', inputs: [pin('action'), { name: 'url', parameter: { type: 'string' }, value: { value: 'https://x' } }] },
         { order: 4, name: 'Recover', parent: 'catch', inputs: [pin('handler')] },
       ],
       subFlowInstances: [{ order: 2, name: 'Child', inputs: [pin('call')] }],
       flowLogicInstances: [{ order: 0, name: 'Top Level Try' }, { order: 3, name: 'Top Level Catch', id: 'catch' }],
-    })
-    expect(exported.manifest.actions?.[0].inputs).toEqual({ pin: 'SYNTH-action' })
+    }, {}, { maskSensitive: true })
     exporter.export.mockResolvedValue({ success: true, source: 'processflow', ...exported })
     const { text, isError } = await call('export_flow', { flow: F, action_type_by: 'name', scope: 'global', for_create })
     expect(isError).toBe(false)
-    expect(exporter.export).toHaveBeenCalledWith(F, { scope: 'global', actionTypeBy: 'name' })
+    expect(exporter.export).toHaveBeenCalledWith(F, { scope: 'global', actionTypeBy: 'name', maskSensitive: true })
     expect(exporter.export).toHaveBeenCalledTimes(1)
     expect(authoring.readFlowDefinition).not.toHaveBeenCalled()
     expect(text).not.toContain('SYNTH-')
@@ -309,18 +309,17 @@ describe('export_flow', () => {
     const { manifest: m } = fenced(text) as any
     const inputs = { pin: '[redacted]' }
     expect(m.trigger).toEqual({ type: 'record_create', table: 'incident', condition: 'priority=1', inputs })
-    expect(m.actions[0]).toEqual({ type: 'Notify', order: 1, inputs })
+    expect(m.actions[0]).toEqual({ type: 'Notify', order: 1, inputs: { ...inputs, url: 'https://x' } })
     expect(m.subflows).toEqual([{ order: 2, subflow: 'Child', inputs }])
     expect(for_create ? m.errorHandling.actions[0] : m.actions[1]).toMatchObject({ type: 'Recover', inputs })
-    expect(exported.manifest.actions?.[0].inputs).toEqual({ pin: 'SYNTH-action' })
+    expect(text).toContain('Masked by field type or name: trigger input "pin"')
   })
 
   it.each([false, true])('masks subflow defaults even when only the version payload knew the type (for_create=%s)', async (for_create) => {
     const exported = exportDefinitionToManifest({ id: F, name: 'Sub', type: 'subflow', inputs: [
       { name: 'pin', type_label: 'Password (2 Way Encrypted)', default_value: 'SYNTH-pin' },
       { name: 'count', type: 'integer', defaultValue: '3' },
-    ], outputs: [{ name: 'code', internal_type: 'password2', defaultValue: 'SYNTH-code' }] })
-    expect(exported.manifest.inputs?.[0]).toEqual({ name: 'pin', defaultValue: 'SYNTH-pin' })
+    ], outputs: [{ name: 'code', internal_type: 'password2', defaultValue: 'SYNTH-code' }] }, {}, { maskSensitive: true })
     exporter.export.mockResolvedValue({ success: true, source: 'version_payload', ...exported })
     const { text } = await call('export_flow', { flow: F, for_create })
     expect(authoring.readFlowDefinition).not.toHaveBeenCalled()
@@ -570,12 +569,38 @@ describe('structured credential redaction', () => {
   it('test_subflow masks outputs named like credentials and keeps valid JSON', async () => {
     tester.testSubflow.mockResolvedValue({ ...(CASES[12].ok as any), status: 'completed', passed: true,
       execution: { sysId: CTX, state: 'COMPLETE', errorMessage: null, runTimeMs: 3 },
-      outputs: { access_token: { value: 'tok-SYNTH-9', hasValue: true }, refresh_token: 'rt-SYNTH-8', ticket: { value: 'INC1', hasValue: true } } })
+      outputs: { access_token: { value: 'tok-SYNTH-9', hasValue: true }, refresh_token: 'rt-SYNTH-8', ticket: { value: 'INC1', hasValue: true }, pin: { value: 'pin-SYNTH-7', displayValue: 'pin-SYNTH-7' } },
+      sensitiveOutputs: ['pin'] })
     const { text } = await call('test_subflow', { flow: F, wait: true })
     expect(text).not.toContain('tok-SYNTH-9')
     expect(text).not.toContain('rt-SYNTH-8')
-    expect(fenced(text)).toEqual({ access_token: '[redacted]', refresh_token: '[redacted]', ticket: { value: 'INC1', hasValue: true } })
-    expect(text).toContain('2 credential-like value(s)')
+    expect(text).not.toContain('pin-SYNTH-7')
+    expect(fenced(text)).toEqual({ access_token: '[redacted]', refresh_token: '[redacted]', ticket: { value: 'INC1', hasValue: true }, pin: '[redacted]' })
+    expect(text).toContain('3 credential-like value(s)')
+  })
+
+  it('test_subflow shows no output value when core classified nothing', async () => {
+    tester.testSubflow.mockResolvedValue({ ...(CASES[12].ok as any), outputs: { note: { value: 'x-SYNTH' } } })
+    const { text } = await call('test_subflow', { flow: F, wait: true })
+    expect(fenced(text)).toEqual({ note: '[redacted]' })
+  })
+
+  it.each([
+    ['create_flow', { update_set: SET }], ['create_flow', { update_set: SET, dry_run: true }], ['plan_flow_update', { flow: F }],
+    ['update_flow', { flow: F, preview: true }], ['update_flow', { flow: F, update_set: SET }],
+  ])('%s %j refuses a manifest with a [redacted] placeholder before connecting', async (tool, args) => {
+    const r = await call(tool, { ...args, manifest: { ...manifest, actions: [{ type: 'Log', inputs: { pin: '[redacted]' } }] } })
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('contains a [redacted] placeholder')
+    expect(r.text).toContain('Nothing was sent')
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
+  })
+
+  it('descriptions say where the update set is not checked', async () => {
+    const { tools: listed } = await client.listTools()
+    const about = (name: string) => listed.find((t) => t.name === name)!.description
+    expect(about('activate_flow_actions')).toContain('no update_set parameter')
+    expect(about('copy_flow_verified')).toContain('If omitted, no expected ID is checked')
   })
 
   it('export_flow masks a credential input and never offers the redacted manifest for resubmission as-is', async () => {
@@ -585,8 +610,7 @@ describe('structured credential redaction', () => {
     expect(text).not.toContain('pw-SYNTH-7')
     expect(text).not.toContain('cs-SYNTH-6')
     const doc: any = fenced(text)
-    // Even a URL-shaped string under a familiar name could have come from a password2 parameter.
-    expect(doc.manifest.actions[0].inputs).toEqual({ password: '[redacted]', client_secret: '[redacted]', url: '[redacted]' })
+    expect(doc.manifest.actions[0].inputs).toEqual({ password: '[redacted]', client_secret: '[redacted]', url: 'https://x' })
     expect(text).toContain('Do not pass this document back to update_flow as it is')
   })
 

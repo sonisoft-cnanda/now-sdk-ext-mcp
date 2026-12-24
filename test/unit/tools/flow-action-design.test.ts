@@ -16,9 +16,10 @@ class CoreError extends Error { constructor(public code: string, message: string
 
 // The real key classifier and message redactor: redaction of structured results is tested against what core treats as a secret.
 const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js')
+const { maskSensitiveOutputs } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowSensitivity.js')
 
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
-  isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
+  maskSensitiveOutputs, isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
   ActionDesigner: jest.fn().mockImplementation(() => designer),
   FlowCaptureVerifier: jest.fn().mockImplementation(() => capture),
   validateActionDefinition,
@@ -62,7 +63,7 @@ const CASES: Array<{ tool: string; args: Record<string, unknown>; core: Fn; ok: 
   { tool: 'create_flow_action', args: { scope: 'global', definition }, core: designer.createAction, idArg: 'scope', write: true, ok: saved },
   { tool: 'update_flow_action', args: { sys_id: A, definition }, core: designer.updateAction, idArg: 'sys_id', write: true, ok: saved },
   { tool: 'test_flow_action', args: { sys_id: A, inputs: { message: 'hi' } }, core: designer.testAction, idArg: 'sys_id', write: true,
-    ok: { contextId: CTX, status: 'complete', state: 'COMPLETE', outputs: { result: { value: 'seen hi', hasValue: true } } } },
+    ok: { contextId: CTX, status: 'complete', state: 'COMPLETE', outputs: { result: { value: 'seen hi', hasValue: true } }, sensitiveOutputs: [] } },
   { tool: 'delete_flow_action', args: { sys_id: A, confirm: A }, core: designer.deleteAction, idArg: 'sys_id', write: true,
     ok: { sysId: A, scope: 'global', deleted: true, stepInstancesRemaining: [], warnings: [] } },
 ]
@@ -127,14 +128,13 @@ describe('specific behaviour', () => {
     expect(designer.updateAction).not.toHaveBeenCalled()
   })
 
-  it('test_flow_action maps wait and returns only an output count', async () => {
+  it('test_flow_action maps wait and returns the outputs', async () => {
     designer.testAction.mockResolvedValue(CASES[4].ok)
     const { text } = await call('test_flow_action', { sys_id: A, inputs: { message: 'hi' }, wait: true, timeout_seconds: 20 })
     expect(designer.testAction).toHaveBeenCalledWith({ actionSysId: A, inputs: { message: 'hi' }, wait: true, timeoutSeconds: 20 })
     expect(text).toContain('completed (read back from sys_flow_context')
     expect(text).toContain(CTX)
-    expect(text).toContain('1 output(s). Values withheld')
-    expect(text).not.toContain('seen hi')
+    expect(text).toContain('seen hi')
   })
 
   it('reports dispatch without implying completion or output verification', async () => {
@@ -149,9 +149,14 @@ describe('specific behaviour', () => {
     designer.deleteAction.mockResolvedValue({ sysId: A, scope: 'global', deleted: true, stepInstancesRemaining: [], warnings })
     const { text } = await call('delete_flow_action', { sys_id: A, confirm: A })
     expect(text).toContain('read back as gone')
-    expect(text).toContain('check may have failed')
+    expect(text).toContain('could NOT be checked')
     expect(text).not.toContain('No step instances point at it')
     for (const warning of warnings) expect(text).toContain(warning)
+  })
+
+  it('says no step instances point at it only when core checked', async () => {
+    designer.deleteAction.mockResolvedValue({ sysId: A, scope: 'global', deleted: true, stepInstancesRemaining: [], stepInstancesChecked: true, warnings: [] })
+    expect((await call('delete_flow_action', { sys_id: A, confirm: A })).text).toContain('No step instances point at it any more')
   })
 
   it('reports remaining step instances when found', async () => {
@@ -206,14 +211,27 @@ const fenced = (text: string): unknown => {
 }
 
 describe('structured credential redaction', () => {
-  it('withholds neutral password2 outputs after core drops their types, including display values and free-form fields', async () => {
-    designer.testAction.mockResolvedValue({ contextId: 'context-SYNTH', status: 'complete', state: 'state-SYNTH',
-      outputs: { pin: { value: 'pin-SYNTH', displayValue: 'display-SYNTH', hasValue: true },
-        access_token: { value: 'tok-SYNTH', hasValue: true }, 'name-SYNTH': { value: { nested: 'nested-SYNTH' }, hasValue: true } } })
-    const result = await client.callTool({ name: 'test_flow_action', arguments: { sys_id: A, inputs: {}, wait: true } })
-    expect(JSON.stringify(result)).not.toContain('SYNTH')
-    expect(JSON.stringify(result)).toContain('3 output(s). Values withheld')
+  it('masks neutral password2 outputs core marked sensitive, and shows the ordinary ones', async () => {
+    designer.testAction.mockResolvedValue({ contextId: CTX, status: 'complete', state: 'COMPLETE', sensitiveOutputs: ['pin'],
+      outputs: { pin: { value: 'pin-SYNTH', displayValue: 'display-SYNTH', hasValue: true }, access_token: { value: 'tok-SYNTH', hasValue: true }, note: { value: 'fine', hasValue: true } } })
+    const { text } = await call('test_flow_action', { sys_id: A, inputs: {}, wait: true })
+    expect(text).not.toContain('SYNTH')
+    expect(fenced(text)).toEqual({ pin: '[redacted]', access_token: '[redacted]', note: { value: 'fine', hasValue: true } })
     expect(designer.getDefinition).not.toHaveBeenCalled()
+  })
+
+  it('shows no output value when core classified nothing, and never an unvalidated context id', async () => {
+    designer.testAction.mockResolvedValue({ contextId: 'context-SYNTH', status: 'complete', state: 'COMPLETE', outputs: { note: { value: 'x-SYNTH' } } })
+    const { text } = await call('test_flow_action', { sys_id: A, inputs: {}, wait: true })
+    expect(text).not.toContain('SYNTH')
+    expect(fenced(text)).toEqual({ note: '[redacted]' })
+  })
+
+  it.each([['create_flow_action', { scope: 'global' }], ['update_flow_action', { sys_id: A }]])('%s refuses a [redacted] placeholder before connecting', async (tool, args) => {
+    const r = await call(tool, { ...args, definition: { ...definition, inputs: [{ name: 'pin', type: 'password2', default_value: '[redacted]' }] } })
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('contains a [redacted] placeholder')
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
   })
 
   it.each(['definition_invalid', 'action_test_outputs_missing'])('omits free-form paths and output names for %s', async (code) => {

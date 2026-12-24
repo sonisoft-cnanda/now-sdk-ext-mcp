@@ -13,8 +13,8 @@ import {
   FlowRemover,
   FlowSafeEdit,
   FlowWhy,
-  REDACTED,
   maskSensitiveChanges,
+  maskSensitiveOutputs,
   redactMessage,
   toCreateManifest,
   type CreateFlowFromManifestResult,
@@ -29,6 +29,7 @@ import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, fenceData, text } from "../common/tool-text.js";
 import { jsonBlock, redactStructured } from "../common/structured-redaction.js";
 import {
+  OPTIONAL_UPDATE_SET,
   QUERY_SAFE_NAME,
   RECORD_IDENTIFIER,
   SCOPE_ID,
@@ -40,6 +41,7 @@ import {
   flowParam,
   jsonObject,
   manifestQueryProblem,
+  redactedInputRefusal,
   updateSetParam,
   updateSetRequiredParam,
 } from "../common/flow-authoring-text.js";
@@ -65,7 +67,7 @@ const manifestParam = jsonObject(
     "({type, table, condition}), actions ([{order, type, inputs}]), logic, subflows, flowVariables, stages, errorHandling; " +
     "subflows also take inputs and outputs. Action type is a display name or sys_id; inputs are keyed by declared input " +
     "name. Pills: {{Created_1.current.number}} (trigger), {{step_<order>.<output>}} (an earlier step), {{subflow.<input>}}. " +
-    "Unknown keys are refused. export_flow with for_create returns one from an existing flow."
+    "Unknown keys are refused. export_flow with for_create returns one from an existing flow. Replace or omit all [redacted] placeholders, even for previews."
 );
 
 function versionLine(version: FlowVersionRecord | null | undefined): string[] {
@@ -74,6 +76,8 @@ function versionLine(version: FlowVersionRecord | null | undefined): string[] {
 
 /** A manifest whose lookup names could run a script or widen a query: refused before connecting. */
 function manifestRefusal(tool: string, manifest: Record<string, unknown>) {
+  const redacted = redactedInputRefusal(tool, "manifest", manifest);
+  if (redacted) return redacted;
   const problem = manifestQueryProblem(manifest);
   return problem ? failure([`Error (${tool}): invalid_input: the manifest's ${problem}. Nothing was sent.`]) : undefined;
 }
@@ -317,43 +321,6 @@ export function registerUpdateFlowTool(server: McpServer): void {
 
 // ---------------------------------------------------------------- export
 
-/**
- * Core 6.22 flattens step/trigger inputs to name -> value, losing even parameter.type=password2.
- * Another definition read might describe a different revision (especially on version fallback).
- * Keep the structure and declared non-password defaults, but never infer safety from a name or
- * value. Work on the final shape so this also covers actions moved into errorHandling by create.
- */
-function maskExportInputs(source: FlowManifest): { manifest: FlowManifest; redacted: number } {
-  const manifest = structuredClone(source);
-  let redacted = 0;
-  const mask = (values?: Record<string, unknown>) => {
-    if (!values) return;
-    for (const [key, value] of Object.entries(values)) {
-      if (value === null || value === undefined || value === "") continue;
-      values[key] = REDACTED;
-      redacted++;
-    }
-  };
-  mask(manifest.trigger?.inputs);
-  for (const steps of [manifest.actions, manifest.errorHandling?.actions, manifest.subflows, manifest.subFlows]) {
-    for (const step of steps ?? []) mask(step.inputs);
-  }
-  for (const blocks of [manifest.logic, manifest.flowLogics]) {
-    for (const block of blocks ?? []) {
-      mask(block.inputs);
-      mask(block.values);
-    }
-  }
-  // String is also the exporter's fallback when the source type was absent or unreadable.
-  for (const field of [...(manifest.inputs ?? []), ...(manifest.outputs ?? [])]) {
-    if (["integer", "boolean", "choice", "reference"].includes(field.type ?? "")) continue;
-    if (field.defaultValue === undefined || field.defaultValue === null || field.defaultValue === "") continue;
-    field.defaultValue = REDACTED;
-    redacted++;
-  }
-  return { manifest, redacted };
-}
-
 export function registerExportFlowTool(server: McpServer): void {
   server.registerTool(
     "export_flow",
@@ -363,8 +330,8 @@ export function registerExportFlowTool(server: McpServer): void {
       description:
         "Export a saved flow or subflow as a manifest: the document create_flow takes and update_flow accepts (edit it and feed " +
         "it back, or create a copy on another instance). Action types are written by sys_id unless action_type_by is name. " +
-        "Check unsupported constructs and warnings. Both modes mask untyped trigger and step inputs, logic assignments and " +
-        "subflow defaults without a known safe type. Replace or omit [redacted] values before reuse. Read-only.",
+        "Check unsupported constructs and warnings. Values of password-typed, credential-named or untyped fields come back as " +
+        "[redacted] and are listed: replace or omit them before reuse. Read-only.",
       inputSchema: {
         instance: instanceParam,
         flow: flowParam,
@@ -382,6 +349,7 @@ export function registerExportFlowTool(server: McpServer): void {
           new FlowManifestExporter(sn).export(flow, {
             ...(scope ? { scope } : {}),
             actionTypeBy: action_type_by === "name" ? "name" : "sysId",
+            maskSensitive: true,
           })
         );
         if (!result.success || !result.manifest) {
@@ -390,14 +358,16 @@ export function registerExportFlowTool(server: McpServer): void {
             ...(result.failureReason === "not_found" ? ["No flow has that sys_id."] : []),
           ]);
         }
-        const { manifest, redacted } = maskExportInputs(for_create ? toCreateManifest(result) : result.manifest);
+        const manifest = for_create ? toCreateManifest(result) : result.manifest;
+        const masked = result.masked ?? [];
         return text([
           `Exported ${clean(result.flow?.type ?? "flow")} ${clean(result.flow?.name)} (${clean(result.flow?.sysId)}) from ` +
             `${result.source === "version_payload" ? "its newest version row (the definition read failed)" : "its saved definition"}: ` +
             `${result.unsupported.length} unsupported construct(s), ${result.warnings.length} warning(s). Read-only.`,
+          ...(masked.length ? [`Masked by field type or name: ${masked.slice(0, 20).map(clean).join("; ")}${masked.length > 20 ? `; and ${masked.length - 20} more` : ""}.`] : []),
           jsonBlock({ manifest, unsupported: result.unsupported, warnings: result.warnings }, "Flow manifest", {
             indent: 1,
-            alreadyRedacted: redacted,
+            alreadyRedacted: masked.length,
             passBackTo: for_create ? "create_flow" : "update_flow",
             narrower: "export one flow at a time and edit it in parts with plan_flow_update",
           }),
@@ -464,6 +434,7 @@ export function registerActivateFlowActionsTool(server: McpServer): void {
         "Publish custom Flow Designer actions in one call through the instance's flow activation endpoint " +
         "(check_flow_publish_readiness shows whether it exists). Flows that use them then run their new definition. Each " +
         "action's outcome is the instance's answer, not a read-back. Publish flows with publish_flow instead. Only when the user asked. " +
+        "Activation has no update_set parameter, no update-set preflight and no capture verification. " +
         "allow_script_fallback publishes through a background script, which needs execute permission: a session that denies " +
         "execute refuses it.",
       inputSchema: {
@@ -726,7 +697,14 @@ function testOutcome(tool: string, r: FlowTestOutcome) {
     ...(r.timedOut ? ["The wait ended before the run did; it was not cancelled. Check it with get_flow_context_status."] : []),
     ...(r.passed === false && r.contextId ? [`See which step failed with get_flow_execution_report on ${clean(r.contextId)}.`] : []),
   ];
-  if (r.outputs) lines.push(jsonBlock(r.outputs, "Subflow outputs", { narrower: "read the run's values with get_flow_execution_details" }));
+  if (r.outputs) {
+    // Classified by core from the definition that was sent to run; everything is masked when it says nothing.
+    const outputs = maskSensitiveOutputs(r.outputs, r.sensitiveOutputs);
+    lines.push(jsonBlock(outputs, "Subflow outputs", {
+      alreadyRedacted: (r.sensitiveOutputs ?? Object.keys(r.outputs)).length,
+      narrower: "read the run's values with get_flow_execution_details",
+    }));
+  }
   return { ...text(lines), ...(r.passed === false ? { isError: true } : {}) };
 }
 
@@ -780,7 +758,8 @@ export function registerTestSubflowTool(server: McpServer): void {
       title: "Test Subflow",
       description:
         `Test-run a subflow with inputs, as Flow Designer's Test button does; it need not be published. ${RUNS_FOR_REAL} ` +
-        "Only when the user asked. With wait, returns its end state and outputs, read back.",
+        "Only when the user asked. With wait, returns its end state and outputs, read back; password-typed, credential-named " +
+        "and undeclared outputs show [redacted].",
       inputSchema: {
         instance: instanceParam,
         flow: flowParam,
@@ -899,7 +878,7 @@ export function registerCopyFlowVerifiedTool(server: McpServer): void {
         "read back, edit lock released, captured in your current update set (anything else fails), the source unchanged, and the " +
         "copy's trigger and action types equal to the source's. Lists what it did not verify. Refuses a subflow source and a " +
         "name already used in the target scope before allocating anything. copy_flow is the one-call unverified copy. " +
-        NEVER_SWITCHES,
+        OPTIONAL_UPDATE_SET,
       inputSchema: {
         instance: instanceParam,
         source_flow: flowParam.describe("The flow to copy (sys_hub_flow sys_id). It is not changed."),

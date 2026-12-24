@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FlowCaptureVerifier, isPolicyRefusal, type FlowCaptureContext, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
+import { FlowCaptureVerifier, REDACTED, isPolicyRefusal, type FlowCaptureContext, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
 import { clean, cleanMessage, text } from "./tool-text.js";
 
 /**
@@ -33,6 +33,10 @@ export const updateSetRequiredParam = z
   .string()
   .regex(SYS_ID, "a 32-character sys_id")
   .describe(`Required: the sys_id of the update set this change must be captured in. ${updateSetText}`);
+
+export const OPTIONAL_UPDATE_SET =
+  "update_set is an optional preflight check: a mismatch with your current set stops the write. " +
+  "If omitted, no expected ID is checked before writing. Select an In progress set first (set_current_update_set); this tool never switches it.";
 
 export const updateSetParam = z
   .string()
@@ -94,6 +98,22 @@ export function jsonObject(description: string) {
   return z
     .record(z.string().refine((k) => !PROTOTYPE_KEYS.includes(k), "prohibited key"), z.unknown())
     .describe(description);
+}
+
+/** Export masks are not round-trippable values. Inspect JSON values, never echo caller-controlled paths or content. */
+export function redactedInputRefusal(tool: string, kind: "manifest" | "definition", document: Record<string, unknown>) {
+  const pending: unknown[] = [document];
+  while (pending.length) {
+    const value = pending.pop();
+    if (value === REDACTED) {
+      const remedy = kind === "manifest" ? "Replace or omit masked values" : "Replace masked values in the full definition";
+      return failure([`Error (${tool}): invalid_input: the ${kind} contains a ${REDACTED} placeholder. ${remedy} before retrying. Nothing was sent.`]);
+    }
+    if (value !== null && typeof value === "object") {
+      for (const child of Object.values(value)) pending.push(child);
+    }
+  }
+  return undefined;
 }
 
 export function failure(lines: string[]) {
