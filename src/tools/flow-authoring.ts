@@ -13,6 +13,7 @@ import {
   FlowRemover,
   FlowSafeEdit,
   FlowWhy,
+  REDACTED,
   maskSensitiveChanges,
   maskSensitiveOutputs,
   redactMessage,
@@ -485,7 +486,8 @@ export function registerGetFlowHealthTool(server: McpServer): void {
       description:
         "Can this flow actually run? Checks: published (a master snapshot), engine version 2, active, exactly one stored " +
         "trigger with a table, and a trigger condition that is not empty (an empty one never fires). Also returns the stored " +
-        "trigger as saved (type, table, condition, inputs). Read-only. For one record, explain_flow_run says why it did or did not run.",
+        "trigger (type, table, condition, and the names of its other inputs: their values are withheld, since the stored row has " +
+        "no field types to tell a password by). Read-only. For one record, explain_flow_run says why it did or did not run.",
       inputSchema: { instance: instanceParam, flow: flowParam },
     },
     async ({ instance, flow }) => {
@@ -494,10 +496,13 @@ export function registerGetFlowHealthTool(server: McpServer): void {
           const health = new FlowHealth(sn);
           return Promise.all([health.getStatus(flow), health.getStoredTrigger(flow)]);
         });
+        // The stored row maps names to values without field types, so only the two structural inputs keep their value.
+        const inputs = Object.entries(trigger?.inputs ?? {}).map(([name, value]) => [name, value && !["table", "condition"].includes(name) ? REDACTED : value]);
+        const shown = trigger ? { ...trigger, inputs: Object.fromEntries(inputs) } : trigger;
         return text([
           `${clean(status.flow.type)} ${clean(status.flow.name)} (${clean(status.flow.sysId)}): ${status.ok ? "can run" : "CANNOT run as it is"}.`,
           fenceData(
-            `${redactMessage(checkLines(status.checks))}\nStored trigger: ${JSON.stringify(redactStructured(trigger).value)}`,
+            `${redactMessage(checkLines(status.checks))}\nStored trigger: ${JSON.stringify(redactStructured(shown).value)}`,
             "Flow health",
             "ask for one flow at a time"
           ),

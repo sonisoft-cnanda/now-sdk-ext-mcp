@@ -254,6 +254,17 @@ describe('structured credential redaction', () => {
     expect(JSON.stringify(result)).toContain('get_flow_execution_report')
   })
 
+  it('get_flow_action_definition masks a credential field inside an encoded field map, and only that', async () => {
+    const map = (value: string) => ({ name: 'values', type: 'template_value', value })
+    designer.getDefinition.mockResolvedValue({ ...definition, id: A, scope: 'global', steps: [{ ...definition.steps[0], extended_inputs: [
+      map('name=Bob^user_password=saved-SYNTH-9^^more-SYNTH^city=Rome'), map('user_password={{action.pin}}^name=Al'), map('name=user_password^city=Rome')] }] })
+    const { text } = await call('get_flow_action_definition', { sys_id: A })
+    expect(text).not.toContain('SYNTH')
+    const inputs = (fenced(text) as any).steps[0].extended_inputs.map((i: any) => i.value)
+    expect(inputs).toEqual(['name=Bob^user_password=[redacted]^city=Rome', 'user_password={{action.pin}}^name=Al', 'name=user_password^city=Rome'])
+    expect(text).toContain('Do not pass this document back to update_flow_action')
+  })
+
   it('get_flow_action_definition masks a value beside a credential name, keeps the document parseable, and says not to pass it back as-is', async () => {
     const withSecret = { ...definition, id: A, scope: 'global',
       inputs: [{ name: 'password', type: 'password2', label: 'Password', default_value: 'pw-SYNTH-1', mandatory: true },

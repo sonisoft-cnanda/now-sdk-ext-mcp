@@ -589,6 +589,15 @@ describe('structured credential redaction', () => {
     expect((fenced(text) as any).changes[0]).toMatchObject({ input: 'values', before: '[redacted]', after: '[redacted]' })
   })
 
+  it('get_flow_health keeps the table and condition and withholds the values of untyped trigger inputs', async () => {
+    health.getStatus.mockResolvedValue(CASES.find((c) => c.tool === 'get_flow_health')!.ok)
+    health.getStoredTrigger.mockResolvedValue({ sysId: R, triggerType: 'record_create', table: 'incident', condition: 'priority=1', inputsDecoded: true,
+      inputs: { table: 'incident', condition: 'priority=1', region: 'pw-SYNTH-9', empty: '' } })
+    const { text } = await call('get_flow_health', { flow: F })
+    expect(text).not.toContain('SYNTH')
+    expect(text).toContain('"inputs":{"table":"incident","condition":"priority=1","region":"[redacted]","empty":""}')
+  })
+
   it('test_subflow shows no output value when core classified nothing', async () => {
     tester.testSubflow.mockResolvedValue({ ...(CASES[12].ok as any), outputs: { note: { value: 'x-SYNTH' } } })
     const { text } = await call('test_subflow', { flow: F, wait: true })

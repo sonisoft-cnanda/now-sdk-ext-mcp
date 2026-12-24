@@ -15,6 +15,8 @@ import { fenceData } from "./tool-text.js";
  *   input descriptor, a planned change `{input, before, after}`, a condition token `{field, value}`), or whose field
  *   type (`type`, `internal_type`, `internalType`, `type_label`) is a password type, has its value-carrying fields
  *   (`value`, `displayValue`, `default_value`, `before`, `after`, ...) replaced, whatever it is called;
+ * - in a string that is an encoded field map (`user_password=x^name=Bob`, how Create Record and Update Record save
+ *   their fields), the value of each credential-named field is replaced;
  * - every other string goes through `redactMessage`, so a `Bearer ...` or `password=...` inside text is caught too.
  *
  * The result is still valid JSON, and the caller is told how many values were replaced.
@@ -53,6 +55,17 @@ function holdsCredential(record: Record<string, unknown>): boolean {
 
 const MAX_DEPTH = 64;
 
+/** One `field=value` of an encoded field map; `^` inside a value is doubled. */
+const MAP_FIELD = /(^|\^)([A-Za-z_][A-Za-z0-9_.]*)=((?:[^^]|\^\^)*)/g;
+/** A value that is exactly one data pill refers to a value and is not one. */
+const SINGLE_PILL = /^\{\{[^{}]+\}\}$/;
+
+function redactFieldMap(text: string): string {
+  return text.replace(MAP_FIELD, (match: string, lead: string, field: string, value: string) =>
+    value && isCredentialName(field.split(".").pop()!) && !SINGLE_PILL.test(value.trim()) ? `${lead}${field}=${REDACTED}` : match
+  );
+}
+
 export function isCredentialName(name: string): boolean {
   return isSecretKey(name) || EXTRA_SECRET_KEY.test(name);
 }
@@ -73,7 +86,7 @@ export function redactStructured<T = unknown>(value: T): Redacted<T> {
   };
   const walk = (node: unknown, depth: number): unknown => {
     if (typeof node === "string") {
-      const out = redactMessage(node);
+      const out = redactMessage(redactFieldMap(node));
       if (out !== node) redacted++;
       return out;
     }
