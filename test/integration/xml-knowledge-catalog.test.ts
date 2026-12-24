@@ -433,7 +433,8 @@ describe('XML Record, Knowledge, and Catalog Integration Tests', () => {
 
       expect(result.isError).toBeFalsy()
       const text = getText(result)
-      expect(text).toContain('published successfully')
+      // The base decides: published at once, or in review where it requires approval.
+      expect(text).toMatch(/status (published|in_review)/)
       expect(text).toContain(articleSysId)
     }, 60_000)
 
@@ -462,18 +463,12 @@ describe('XML Record, Knowledge, and Catalog Integration Tests', () => {
       if (!articleSysId) return
 
       const result = await client.callTool({
-        name: 'update_kb_article',
-        arguments: {
-          instance: SN_INSTANCE,
-          sys_id: articleSysId,
-          workflow_state: 'retired',
-          active: false,
-        },
+        name: 'change_kb_article_state',
+        arguments: { instance: SN_INSTANCE, action: 'retire', article: articleSysId },
       })
 
-      expect(result.isError).toBeFalsy()
-      const text = getText(result)
-      expect(text).toContain('updated successfully')
+      // An article still in review cannot be retired; that is refused, not an exception.
+      expect(getText(result)).toMatch(/status (retired|pending_retirement|refused)/)
     }, 60_000)
   })
 

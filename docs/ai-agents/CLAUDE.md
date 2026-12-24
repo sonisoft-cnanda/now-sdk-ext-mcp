@@ -155,9 +155,10 @@ All tools at a glance:
 | `create_kb_category` | Create a KB category |
 | `list_kb_articles` | List article summaries with filtering |
 | `get_kb_article` | Get full article content |
-| `create_kb_article` | Create a new article (draft by default) |
+| `create_kb_article` | Create a new article (always a draft) |
 | `update_kb_article` | Update an existing article |
-| `publish_kb_article` | Publish a draft article |
+| `publish_kb_article` | Publish a draft through the base's publish flow; may end in review, not published |
+| `change_kb_article_state` | Retire, republish, recall or check out an article |
 | **CMDB** | |
 | `get_cmdb_relationships` | Get direct CI relationships (upstream/downstream) |
 | `traverse_cmdb_graph` | BFS traversal of CMDB relationship graph |
@@ -1064,9 +1065,10 @@ submit_catalog_request(catalog_item_sys_id: "<item-id>", variables: { requested_
 | `create_kb_category` | `label`, `knowledge_base_sys_id` | Create category |
 | `list_kb_articles` | `knowledge_base_sys_id`, `workflow_state`, `text_search` | List articles |
 | `get_kb_article` | `sys_id` | Full article content |
-| `create_kb_article` | `short_description`, `knowledge_base_sys_id`, `text` | Create (draft by default) |
-| `update_kb_article` | `sys_id`, field updates | Update article |
-| `publish_kb_article` | `sys_id` | Set workflow_state to published |
+| `create_kb_article` | `short_description`, `knowledge_base_sys_id`, `text` | Create (always a draft) |
+| `update_kb_article` | `sys_id`, field updates | Update article (not its state) |
+| `publish_kb_article` | `sys_id`, `preview` | Run the base's publish flow. Where approval is required the article is in review afterwards, NOT published: say so |
+| `change_kb_article_state` | `action` (retire, republish, recall, checkout), `article`, `replacement`, `preview` | Change the state through the base's own flows |
 
 ---
 

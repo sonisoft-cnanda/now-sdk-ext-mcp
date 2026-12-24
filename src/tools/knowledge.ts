@@ -602,7 +602,7 @@ export function registerUpdateKbArticleTool(server: McpServer): void {
 /** Writing workflow_state directly would skip the knowledge base's flows, approvals and versioning. */
 function stateRefusal(tool: string) {
   return {
-    ...textResult([`Error (${tool}): workflow_state cannot be set here: it would skip the knowledge base's flows, approvals and versioning. ` +
+    ...textResult([`Error (${tool}): an article's state is not changed through this tool: that would skip the knowledge base's flows, approvals and versioning. ` +
       "Use publish_kb_article or change_kb_article_state. Nothing was sent."]),
     isError: true,
   };
