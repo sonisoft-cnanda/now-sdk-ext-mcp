@@ -160,6 +160,22 @@ import {
   registerGetRecordHistoryTool,
 } from "../tools/record-recovery.js";
 import {
+  registerListRetrievedUpdateSetsTool,
+  registerRetrieveUpdateSetTool,
+  registerLoadUpdateSetXmlTool,
+  registerPreviewUpdateSetTool,
+  registerListPreviewProblemsTool,
+  registerDecidePreviewProblemTool,
+  registerCommitUpdateSetsTool,
+  registerCompareUpdateSetsTool,
+  registerRecaptureRecordTool,
+} from "../tools/update-set-promotion.js";
+import {
+  registerListSkippedUpdatesTool,
+  registerDecideSkippedUpdateTool,
+  registerListCustomizationsTool,
+} from "../tools/upgrade-review.js";
+import {
   registerPreviewScriptRollbackTool,
   registerRollbackScriptExecutionTool,
   registerRunFixScriptTool,
@@ -392,6 +408,20 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   list_record_versions: registerListRecordVersionsTool,
   revert_record_version: registerRevertRecordVersionTool,
   get_record_history: registerGetRecordHistoryTool,
+  // ---- update-set-promotion
+  list_retrieved_update_sets: registerListRetrievedUpdateSetsTool,
+  retrieve_update_set: registerRetrieveUpdateSetTool,
+  load_update_set_xml: registerLoadUpdateSetXmlTool,
+  preview_update_set: registerPreviewUpdateSetTool,
+  list_preview_problems: registerListPreviewProblemsTool,
+  decide_preview_problem: registerDecidePreviewProblemTool,
+  commit_update_sets: registerCommitUpdateSetsTool,
+  compare_update_sets: registerCompareUpdateSetsTool,
+  recapture_record: registerRecaptureRecordTool,
+  // ---- upgrade-review
+  list_skipped_updates: registerListSkippedUpdatesTool,
+  decide_skipped_update: registerDecideSkippedUpdateTool,
+  list_customizations: registerListCustomizationsTool,
   // ---- find-atf-tests
   find_atf_tests: registerFindAtfTestsTool,
   // ---- flow

@@ -91,6 +91,11 @@ const WORKING_SET_REMEDIATION: Record<string, string> = {
   update_set_exists: "An In progress set with this name already exists in the application. Use it, or choose another name.",
   update_set_in_use: "Another user is working in this set. Ask them to switch sets before completing.",
   update_set_not_found: "No update set has that sys_id.",
+  capture_mismatch: "The capture was written, but it does not hold what the record holds (fields are named). Look at it before relying on it.",
+  capture_not_written: "The platform wrote no capture of the record into the set. Look at the set before trying again.",
+  record_not_captured: "Records of this table are not captured in update sets.",
+  record_not_found: "The table has no such record, or the user may not read it.",
+  working_set_mismatch: "The set is not the user's current update set. Select it with set_current_update_set first.",
   working_set_not_applied: "The preferences did not read back. Check get_current_update_set before making any change.",
 };
 

@@ -188,6 +188,28 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     // One guarded script that overwrites the customization.
     revert_record_version: ARBITRARY,
 
+    // ---- update set promotion
+    list_retrieved_update_sets: READ,
+    list_preview_problems: READ,
+    compare_update_sets: READ,
+    // They add a Retrieved Update Set; nothing in it is applied.
+    retrieve_update_set: CREATE,
+    load_update_set_xml: CREATE,
+    // Replaces the last preview and the decisions made about it.
+    preview_update_set: OVERWRITE,
+    // Runs the instance's own form action as a script.
+    decide_preview_problem: ARBITRARY,
+    // Applies whatever the set holds. A write, as an XML import and an application install are.
+    commit_update_sets: OVERWRITE_ONCE,
+    // The platform writes the capture from a script.
+    recapture_record: ARBITRARY,
+
+    // ---- upgrades
+    list_skipped_updates: READ,
+    list_customizations: READ,
+    // retain writes the finding only; core asks for execute as well when it reverts.
+    decide_skipped_update: OVERWRITE_ONCE,
+
     // ---- flows: running one executes whatever the flow author wrote.
     execute_flow: ARBITRARY,
     execute_subflow: ARBITRARY,
