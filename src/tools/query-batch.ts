@@ -182,6 +182,7 @@ export function registerQueryDeleteRecordsTool(server: McpServer): void {
           .number()
           .int()
           .min(1)
+          .max(10000)
           .optional()
           .describe(
             "Maximum number of records to delete, 200 if omitted (at most 10000)."

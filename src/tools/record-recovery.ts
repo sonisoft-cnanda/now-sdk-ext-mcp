@@ -25,22 +25,35 @@ const sinceParam = z.string().max(30).optional().describe('Only since then: "30m
 const limitParam = (max: number) => z.number().int().min(1).max(max).default(20).describe(`How many to return, 1 to ${max}.`);
 const confirmParam = (what: string) => z.string().regex(/^[0-9a-f]{16}$/).optional().describe(`To ${what}: the confirm value this tool returned with the plan. Without it nothing is changed.`);
 
-/** Under the 60-second request timeout many MCP clients use, so an unfinished change is reported, not lost. */
-const CHANGE_MS = 40_000;
+/**
+ * Many MCP clients give up after 60 seconds, and then the outcome of a change is lost. So planning and changing share this
+ * budget, which leaves time to confirm a cancel (15 seconds) and to read the result back.
+ */
+const CHANGE_MS = 35_000;
+const MIN_CHANGE_MS = 5_000;
 const SEARCH_MS = 45_000;
 
 const failure = (lines: string[]) => ({ ...text(lines), isError: true });
 const codeOf = (error: unknown): unknown => (error as { code?: unknown } | null)?.code;
 const refused = (tool: string, error: unknown): string =>
   `Error (${tool}): ${isPolicyRefusal(error) ? "refused by policy: " : ""}${cleanMessage(error instanceof Error ? error.message : String(error))}`;
+/** What is left of the budget for the change itself. */
+function changeTime(started: number): number {
+  const left = CHANGE_MS - (Date.now() - started);
+  if (left < MIN_CHANGE_MS) throw new Error("Planning took so long that the outcome of the change might be lost. Nothing was changed; try again when the instance is less busy.");
+  return left;
+}
 /** Names exactly the plan that was shown: when anything in it is different, it does not match. */
 const tokenOf = (plan: unknown): string => createHash("sha256").update(JSON.stringify(plan)).digest("hex").slice(0, 16);
 const mismatch = "Nothing was changed: confirm does not match, so what would change is not what was shown. Show the user this plan again. ";
 
 /** A failed change. One whose outcome is not known says so in words of its own, whatever the message was cut to. */
 function changeFailure(tool: string, error: unknown, look: string) {
+  const advice = `OUTCOME UNKNOWN: it may have been applied. Do not call this again; ${look}`;
+  const stopped = scriptStopResult(error);
+  if (stopped) return failure([stopped.content[0].text, advice]);
   const unknown = codeOf(error) === "NEX_ROLLBACK_OUTCOME_UNKNOWN" || (error as { reason?: unknown } | null)?.reason === "outcome_unknown";
-  return scriptStopResult(error) ?? failure([refused(tool, error), ...(unknown ? [`OUTCOME UNKNOWN: it may have been applied. Do not call this again; ${look}`] : [])]);
+  return failure([refused(tool, error), ...(unknown ? [advice] : [])]);
 }
 
 export function registerListDeletedRecordsTool(server: McpServer): void {
@@ -102,6 +115,7 @@ export function registerRestoreDeletedRecordTool(server: McpServer): void {
       },
     },
     async ({ instance, table, sys_id, with_related, confirm }) => {
+      const started = Date.now();
       try {
         const out = await withConnectionRetry(
           instance,
@@ -111,8 +125,8 @@ export function registerRestoreDeletedRecordTool(server: McpServer): void {
             const plan: RelatedUndeletePlan | undefined = with_related ? await manager.previewUndeleteWithRelated(entry) : undefined;
             const token = tokenOf([entry, plan?.operations ?? null]);
             if (confirm !== token) return { entry, plan, token };
-            if (plan) await manager.undeleteWithRelated(plan, { timeoutMs: CHANGE_MS });
-            else await manager.undelete(entry, { timeoutMs: CHANGE_MS });
+            if (plan) await manager.undeleteWithRelated(plan, { timeoutMs: changeTime(started) });
+            else await manager.undelete(entry, { timeoutMs: changeTime(started) });
             return { entry, plan, token, done: true };
           },
           { retry: false }
@@ -266,6 +280,7 @@ export function registerRevertRecordVersionTool(server: McpServer): void {
       },
     },
     async ({ instance, table, sys_id, version, confirm }) => {
+      const started = Date.now();
       try {
         const out = await withConnectionRetry(
           instance,
@@ -273,7 +288,7 @@ export function registerRevertRecordVersionTool(server: McpServer): void {
             const manager = new RecordVersionManager(sn);
             const plan: RevertPlan = await manager.planRevert(table, sys_id, version);
             const token = tokenOf([plan.record.updateName, plan.from.sysId, plan.to.sysId, plan.changes, plan.drift]);
-            return confirm === token ? { plan, token, result: await manager.applyRevert(plan, { timeoutMs: CHANGE_MS }) } : { plan, token };
+            return confirm === token ? { plan, token, result: await manager.applyRevert(plan, { timeoutMs: changeTime(started) }) } : { plan, token };
           },
           { retry: false }
         );

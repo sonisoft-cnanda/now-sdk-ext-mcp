@@ -86,7 +86,10 @@ describe('restore_deleted_record', () => {
     const done = await call('restore_deleted_record', { ...target, with_related, confirm: tokenIn(shown.text) })
     expect(done).toMatchObject({ isError: false, text: expect.stringContaining('Restored; read back') })
     expect(deleted[method]).toHaveBeenCalledTimes(1)
-    expect(deleted[method]).toHaveBeenCalledWith(argument, { timeoutMs: 40_000 })
+    const { timeoutMs } = deleted[method].mock.calls[0][1]
+    expect(deleted[method].mock.calls[0][0]).toEqual(argument)
+    expect(timeoutMs).toBeGreaterThan(30_000)
+    expect(timeoutMs).toBeLessThanOrEqual(35_000)
     expect(connect.mock.calls.every((c) => (c as any[])[2]?.retry === false)).toBe(true)
   })
   it('a confirm for the record alone does not restore related records, nor a changed plan', async () => {
@@ -100,7 +103,8 @@ describe('restore_deleted_record', () => {
   })
   it.each([
     [Object.assign(new Error('Lost. '.repeat(200)), { code: 'NEX_ROLLBACK_OUTCOME_UNKNOWN' }), /OUTCOME UNKNOWN.*Do not call this again/],
-    [Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 40000, cancel: { status: 'not_confirmed', message: 'm' } }), /STILL BE RUNNING/],
+    [Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 40000, cancel: { status: 'not_confirmed', message: 'm' } }), /STILL BE RUNNING[^]*Do not call this again; look for the record/],
+    [Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 40000, cancel: { status: 'cancelled', message: 'm' } }), /cancelled it[^]*OUTCOME UNKNOWN[^]*Do not call this again; look for the record/],
     [new PolicyRefusal('execute is denied'), /refused by policy/],
   ])('a failure %# is an error that says what to do', async (error, message) => {
     const confirm = tokenIn((await call('restore_deleted_record', target)).text)
@@ -109,6 +113,19 @@ describe('restore_deleted_record', () => {
     expect(r.isError).toBe(true)
     expect(r.text).toMatch(message)
   })
+})
+
+describe('time', () => {
+  it.each([['restore_deleted_record', target, deleted.findDeleted, entry, deleted.undelete], ['revert_record_version', { ...target, version: 2 }, versions.planRevert, plan, versions.applyRevert]] as const)(
+    '%s changes nothing when planning used up the time a client waits', async (tool, args, planner, planned, change) => {
+      const confirm = tokenIn((await call(tool, args)).text)
+      const now = Date.now()
+      planner.mockImplementation(async () => { jest.spyOn(Date, 'now').mockReturnValue(now + 32_000); return planned })
+      try {
+        expect(await call(tool, { ...args, confirm })).toMatchObject({ isError: true, text: expect.stringContaining('Nothing was changed; try again') })
+      } finally { jest.restoreAllMocks() }
+      expect(change).not.toHaveBeenCalled()
+    })
 })
 
 describe('find_record_references', () => {
@@ -147,7 +164,7 @@ describe('revert_record_version', () => {
     const done = await call('revert_record_version', { ...target, version: 2, confirm: tokenIn(shown.text) })
     expect(done.isError).toBe(false)
     for (const part of ['read back', `now has the sys_id ${OTHER}`, 'not checked: sys_script.x', `Execution id: ${RUN}`]) expect(done.text).toContain(part)
-    expect(versions.applyRevert).toHaveBeenCalledWith(plan, { timeoutMs: 40_000 })
+    expect(versions.applyRevert).toHaveBeenCalledWith(plan, { timeoutMs: expect.any(Number) })
     expect((connect.mock.calls[1] as any[])[2]).toEqual({ retry: false })
   })
   it('a confirm for another plan changes nothing', async () => {
