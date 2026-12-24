@@ -31,13 +31,15 @@ const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js'
 // The real offline planner: the change entries a subflow input update produces are tested in core's own shape.
 const { planFlowUpdate, maskSensitiveChanges } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowUpdatePlanner.js')
 
+const { exportDefinitionToManifest, toCreateManifest } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowManifestExporter.js')
+
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   maskSensitiveChanges, isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
   FlowAuthoringManager: ctor(authoring), FlowManifestUpdater: ctor(updater), FlowUpdater: ctor(flowUpdater), FlowManifestExporter: ctor(exporter),
   FlowPublisher: ctor(publisher), FlowHealth: ctor(health), FlowWhy: ctor(why), FlowExecutionReporter: ctor(reporter),
   FlowRecordTester: ctor(tester), FlowExecutionSettings: ctor(settings), FlowCopier: ctor(copier), FlowRemover: ctor(remover),
   FlowSafeEdit: ctor(safeEdit), FlowCaptureVerifier: ctor(capture),
-  toCreateManifest: jest.fn((r: any) => ({ ...r.manifest, errorHandling: { actions: [] } })),
+  toCreateManifest,
   isPolicyRefusal: (e: unknown) => e instanceof PolicyRefusal,
   redactMessage: realRedact.redactMessage,
   // Modules imported alongside (working-set, logging).
@@ -281,13 +283,52 @@ describe('plan_flow_update and update_flow', () => {
 })
 
 describe('export_flow', () => {
-  it('exports by sys_id, or for create', async () => {
-    exporter.export.mockResolvedValue(CASES[3].ok)
-    const plain = await call('export_flow', { flow: F, action_type_by: 'name', scope: 'global' })
+  const pin = (where: string) => ({ name: 'pin', parameter: { type: 'password2' }, value: { value: `SYNTH-${where}` } })
+  it.each([false, true])('masks flattened inputs from the real exporter (for_create=%s)', async (for_create) => {
+    const exported = exportDefinitionToManifest({
+      id: F, name: 'P1 note', triggerInstances: [{ type: 'record_create', inputs: [
+        { name: 'table', value: 'incident' }, { name: 'condition', value: 'priority=1^EQ' }, pin('trigger'),
+      ] }],
+      actionInstances: [
+        { order: 1, name: 'Notify', inputs: [pin('action')] },
+        { order: 4, name: 'Recover', parent: 'catch', inputs: [pin('handler')] },
+      ],
+      subFlowInstances: [{ order: 2, name: 'Child', inputs: [pin('call')] }],
+      flowLogicInstances: [{ order: 0, name: 'Top Level Try' }, { order: 3, name: 'Top Level Catch', id: 'catch' }],
+    })
+    expect(exported.manifest.actions?.[0].inputs).toEqual({ pin: 'SYNTH-action' })
+    exporter.export.mockResolvedValue({ success: true, source: 'processflow', ...exported })
+    const { text, isError } = await call('export_flow', { flow: F, action_type_by: 'name', scope: 'global', for_create })
+    expect(isError).toBe(false)
     expect(exporter.export).toHaveBeenCalledWith(F, { scope: 'global', actionTypeBy: 'name' })
-    expect(plain.text).toContain('"name": "P1 note"')
-    const create = await call('export_flow', { flow: F, for_create: true })
-    expect(create.text).toContain('"errorHandling"')
+    expect(exporter.export).toHaveBeenCalledTimes(1)
+    expect(authoring.readFlowDefinition).not.toHaveBeenCalled()
+    expect(text).not.toContain('SYNTH-')
+    expect(text).toContain('4 credential-like value(s)')
+    expect(text).toContain(`Do not pass this document back to ${for_create ? 'create_flow' : 'update_flow'} as it is`)
+    const { manifest: m } = fenced(text) as any
+    const inputs = { pin: '[redacted]' }
+    expect(m.trigger).toEqual({ type: 'record_create', table: 'incident', condition: 'priority=1', inputs })
+    expect(m.actions[0]).toEqual({ type: 'Notify', order: 1, inputs })
+    expect(m.subflows).toEqual([{ order: 2, subflow: 'Child', inputs }])
+    expect(for_create ? m.errorHandling.actions[0] : m.actions[1]).toMatchObject({ type: 'Recover', inputs })
+    expect(exported.manifest.actions?.[0].inputs).toEqual({ pin: 'SYNTH-action' })
+  })
+
+  it.each([false, true])('masks subflow defaults even when only the version payload knew the type (for_create=%s)', async (for_create) => {
+    const exported = exportDefinitionToManifest({ id: F, name: 'Sub', type: 'subflow', inputs: [
+      { name: 'pin', type_label: 'Password (2 Way Encrypted)', default_value: 'SYNTH-pin' },
+      { name: 'count', type: 'integer', defaultValue: '3' },
+    ], outputs: [{ name: 'code', internal_type: 'password2', defaultValue: 'SYNTH-code' }] })
+    expect(exported.manifest.inputs?.[0]).toEqual({ name: 'pin', defaultValue: 'SYNTH-pin' })
+    exporter.export.mockResolvedValue({ success: true, source: 'version_payload', ...exported })
+    const { text } = await call('export_flow', { flow: F, for_create })
+    expect(authoring.readFlowDefinition).not.toHaveBeenCalled()
+    expect(text).not.toContain('SYNTH-')
+    expect(text).toContain('2 credential-like value(s)')
+    const { manifest: m } = fenced(text) as any
+    expect(m.inputs).toEqual([{ name: 'pin', defaultValue: '[redacted]' }, { name: 'count', type: 'integer', defaultValue: '3' }])
+    expect(m.outputs[0].defaultValue).toBe('[redacted]')
   })
 })
 
@@ -544,7 +585,8 @@ describe('structured credential redaction', () => {
     expect(text).not.toContain('pw-SYNTH-7')
     expect(text).not.toContain('cs-SYNTH-6')
     const doc: any = fenced(text)
-    expect(doc.manifest.actions[0].inputs).toEqual({ password: '[redacted]', client_secret: '[redacted]', url: 'https://x' })
+    // Even a URL-shaped string under a familiar name could have come from a password2 parameter.
+    expect(doc.manifest.actions[0].inputs).toEqual({ password: '[redacted]', client_secret: '[redacted]', url: '[redacted]' })
     expect(text).toContain('Do not pass this document back to update_flow as it is')
   })
 

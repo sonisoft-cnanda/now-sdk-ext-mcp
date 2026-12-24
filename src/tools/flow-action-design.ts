@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { ActionDesigner, validateActionDefinition, type ActionDefinition, type ActionSaveResult } from "@sonisoft/now-sdk-ext-core";
+import { ActionDesigner, isPolicyRefusal, validateActionDefinition, type ActionDefinition, type ActionSaveResult } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
@@ -196,6 +196,34 @@ export function registerUpdateFlowActionTool(server: McpServer): void {
   );
 }
 
+// Test errors can echo runtime values, even in providerMessage or state. Keep only known codes
+// for remediation and a validated context ID for follow-up, never the original message or detail.
+const TEST_ERROR_CODES = new Set([
+  "invalid_input", "action_not_found", "scope_unknown", "scope_mismatch", "action_api_error",
+  "action_identity_mismatch", "action_definition_incomplete", "definition_invalid", "action_test_dispatch_failed",
+  "action_test_failed", "action_test_timeout", "action_test_read_failed", "action_test_outputs_missing", "action_test_outputs_invalid",
+]);
+
+function testFailure(error: unknown) {
+  if (isPolicyRefusal(error)) return failure(["Error (test_flow_action): refused by policy. Nothing was sent."]);
+  const e = error as { code?: unknown; detail?: { contextId?: unknown } } | null;
+  const code = typeof e?.code === "string" && TEST_ERROR_CODES.has(e.code) ? e.code : undefined;
+  const id = e?.detail?.contextId;
+  const detail = typeof id === "string" && SYS_ID.test(id) ? { contextId: id } : {};
+  // The shared remedies for these codes refer to paths or names we deliberately omit.
+  if (code === "action_test_outputs_missing") {
+    return failure([
+      `Error (test_flow_action): ${code}: the run completed but declared outputs are missing.`,
+      `Check the run in Action Designer${detail.contextId ? ` (context ${detail.contextId})` : ""} before retrying.`,
+    ]);
+  }
+  if (code === "definition_invalid") {
+    return failure([`Error (test_flow_action): ${code}: the test was not dispatched. Check the definition with validate_flow_action_definition.`]);
+  }
+  const safe = Object.assign(new Error("Action test error; details withheld to protect runtime values."), { code, detail });
+  return failureFor("test_flow_action", safe, { mayHaveWritten: true });
+}
+
 export function registerTestFlowActionTool(server: McpServer): void {
   server.registerTool(
     "test_flow_action",
@@ -204,13 +232,14 @@ export function registerTestFlowActionTool(server: McpServer): void {
       title: "Test Flow Action",
       description:
         "Test-run a custom action with inputs, as Action Designer's Test button does. IMPORTANT: its steps really run (scripts " +
-        "execute, records change). Only when the user asked. With wait, returns its real outputs read back from the run. " +
+        "execute, records change). Only when the user asked. With wait, reports the output count, not values: runtime " +
+        "output types are unavailable, so even a neutral name could hide a password. " +
         "execute_action runs a published action instead.",
       inputSchema: {
         instance: instanceParam,
         sys_id: actionParam,
         inputs: jsonObject("Input values by input name."),
-        wait: z.boolean().optional().describe("Wait for the run to end and read its outputs. Default false."),
+        wait: z.boolean().optional().describe("Wait for completion and report the output count only. Default false."),
         timeout_seconds: z.number().int().min(1).max(600).optional().describe("With wait. Default 45. The run is never cancelled."),
       },
     },
@@ -221,14 +250,17 @@ export function registerTestFlowActionTool(server: McpServer): void {
           (sn) => new ActionDesigner(sn).testAction({ actionSysId: sys_id, inputs, wait: wait === true, timeoutSeconds: timeout_seconds ?? 45 }),
           { retry: false }
         );
+        const context = typeof r.contextId === "string" && SYS_ID.test(r.contextId) ? r.contextId : "unavailable";
+        if (r.status === "dispatched") {
+          return text([`Test of ${sys_id} dispatched, context ${context}. Check it with get_flow_context_status.`]);
+        }
+        // Core 6.22 drops output types. A separate definition read need not match the version tested.
         return text([
-          r.status === "dispatched"
-            ? `Test of ${sys_id} dispatched, context ${clean(r.contextId)}. Check it with get_flow_context_status or get_flow_execution_report.`
-            : `Test of ${sys_id} completed (read back from sys_flow_context ${clean(r.contextId)}: ${clean(r.state)}).`,
-          ...(r.outputs ? [jsonBlock(r.outputs, "Action outputs", { narrower: "read the run's values with get_flow_execution_details" })] : []),
+          `Test of ${sys_id} completed (read back from sys_flow_context ${context}).`,
+          `${Object.keys(r.outputs ?? {}).length} output(s). Values withheld because runtime output types are unavailable.`,
         ]);
       } catch (error) {
-        return failureFor("test_flow_action", error, { mayHaveWritten: true });
+        return testFailure(error);
       }
     }
   );
@@ -241,7 +273,8 @@ export function registerDeleteFlowActionTool(server: McpServer): void {
       annotations: annotationsFor("delete_flow_action"),
       title: "Delete Flow Action",
       description:
-        "IMPORTANT: PERMANENTLY DELETES a custom action, then proves it is gone and reports step instances still pointing at it. " +
+        "IMPORTANT: PERMANENTLY DELETES a custom action, then verifies the action is gone. The step instance check is " +
+        "best effort: an empty list does not prove none remain. " +
         "Flows that use it break. The platform records the delete in your current update set (never switched by this tool). " +
         "Only when the user asked; read it first with get_flow_action_definition.",
       inputSchema: {
@@ -258,7 +291,7 @@ export function registerDeleteFlowActionTool(server: McpServer): void {
           `Deleted custom action ${clean(r.sysId)} (scope ${clean(r.scope)}): read back as gone.`,
           r.stepInstancesRemaining.length
             ? `Step instances still pointing at it: ${r.stepInstancesRemaining.map(clean).join(", ")}.`
-            : "No step instances point at it.",
+            : "No step instances were reported. The check may have failed; verify sys_hub_step_instance for the action and its snapshots.",
           ...(r.warnings.length ? [`Warnings: ${r.warnings.slice(0, 10).map(cleanMessage).join(" | ")}`] : []),
         ]);
       } catch (error) {

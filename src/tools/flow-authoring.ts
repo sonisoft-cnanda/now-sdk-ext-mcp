@@ -13,6 +13,7 @@ import {
   FlowRemover,
   FlowSafeEdit,
   FlowWhy,
+  REDACTED,
   maskSensitiveChanges,
   redactMessage,
   toCreateManifest,
@@ -316,6 +317,43 @@ export function registerUpdateFlowTool(server: McpServer): void {
 
 // ---------------------------------------------------------------- export
 
+/**
+ * Core 6.22 flattens step/trigger inputs to name -> value, losing even parameter.type=password2.
+ * Another definition read might describe a different revision (especially on version fallback).
+ * Keep the structure and declared non-password defaults, but never infer safety from a name or
+ * value. Work on the final shape so this also covers actions moved into errorHandling by create.
+ */
+function maskExportInputs(source: FlowManifest): { manifest: FlowManifest; redacted: number } {
+  const manifest = structuredClone(source);
+  let redacted = 0;
+  const mask = (values?: Record<string, unknown>) => {
+    if (!values) return;
+    for (const [key, value] of Object.entries(values)) {
+      if (value === null || value === undefined || value === "") continue;
+      values[key] = REDACTED;
+      redacted++;
+    }
+  };
+  mask(manifest.trigger?.inputs);
+  for (const steps of [manifest.actions, manifest.errorHandling?.actions, manifest.subflows, manifest.subFlows]) {
+    for (const step of steps ?? []) mask(step.inputs);
+  }
+  for (const blocks of [manifest.logic, manifest.flowLogics]) {
+    for (const block of blocks ?? []) {
+      mask(block.inputs);
+      mask(block.values);
+    }
+  }
+  // String is also the exporter's fallback when the source type was absent or unreadable.
+  for (const field of [...(manifest.inputs ?? []), ...(manifest.outputs ?? [])]) {
+    if (["integer", "boolean", "choice", "reference"].includes(field.type ?? "")) continue;
+    if (field.defaultValue === undefined || field.defaultValue === null || field.defaultValue === "") continue;
+    field.defaultValue = REDACTED;
+    redacted++;
+  }
+  return { manifest, redacted };
+}
+
 export function registerExportFlowTool(server: McpServer): void {
   server.registerTool(
     "export_flow",
@@ -325,7 +363,8 @@ export function registerExportFlowTool(server: McpServer): void {
       description:
         "Export a saved flow or subflow as a manifest: the document create_flow takes and update_flow accepts (edit it and feed " +
         "it back, or create a copy on another instance). Action types are written by sys_id unless action_type_by is name. " +
-        "Nothing the export cannot replay is dropped silently: it is listed as unsupported and in warnings. Read-only.",
+        "Check unsupported constructs and warnings. Both modes mask untyped trigger and step inputs, logic assignments and " +
+        "subflow defaults without a known safe type. Replace or omit [redacted] values before reuse. Read-only.",
       inputSchema: {
         instance: instanceParam,
         flow: flowParam,
@@ -351,13 +390,14 @@ export function registerExportFlowTool(server: McpServer): void {
             ...(result.failureReason === "not_found" ? ["No flow has that sys_id."] : []),
           ]);
         }
-        const manifest = for_create ? toCreateManifest(result) : result.manifest;
+        const { manifest, redacted } = maskExportInputs(for_create ? toCreateManifest(result) : result.manifest);
         return text([
           `Exported ${clean(result.flow?.type ?? "flow")} ${clean(result.flow?.name)} (${clean(result.flow?.sysId)}) from ` +
             `${result.source === "version_payload" ? "its newest version row (the definition read failed)" : "its saved definition"}: ` +
             `${result.unsupported.length} unsupported construct(s), ${result.warnings.length} warning(s). Read-only.`,
           jsonBlock({ manifest, unsupported: result.unsupported, warnings: result.warnings }, "Flow manifest", {
             indent: 1,
+            alreadyRedacted: redacted,
             passBackTo: for_create ? "create_flow" : "update_flow",
             narrower: "export one flow at a time and edit it in parts with plan_flow_update",
           }),

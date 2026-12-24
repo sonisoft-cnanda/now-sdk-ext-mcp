@@ -93,7 +93,7 @@ describe('every custom action tool', () => {
     expect(mockWithConnectionRetry.mock.calls[0][2]).toEqual(write ? { retry: false } : undefined)
   })
 
-  it.each(CASES)('$tool returns isError with the core code on failure', async ({ tool, args, core }) => {
+  it.each(CASES.filter(({ tool }) => tool !== 'test_flow_action'))('$tool returns isError with the core code on failure', async ({ tool, args, core }) => {
     core.mockRejectedValue(new CoreError('action_create_partial', 'Action create partial.', { sysId: A, status: 'parent_created_definition_unverified', mismatches: ['steps[0].inputs'] }))
     const r = await call(tool, args)
     expect(r.isError).toBe(true)
@@ -127,12 +127,37 @@ describe('specific behaviour', () => {
     expect(designer.updateAction).not.toHaveBeenCalled()
   })
 
-  it('test_flow_action maps wait and returns the outputs as data', async () => {
+  it('test_flow_action maps wait and returns only an output count', async () => {
     designer.testAction.mockResolvedValue(CASES[4].ok)
     const { text } = await call('test_flow_action', { sys_id: A, inputs: { message: 'hi' }, wait: true, timeout_seconds: 20 })
     expect(designer.testAction).toHaveBeenCalledWith({ actionSysId: A, inputs: { message: 'hi' }, wait: true, timeoutSeconds: 20 })
     expect(text).toContain('completed (read back from sys_flow_context')
-    expect(text).toContain('seen hi')
+    expect(text).toContain(CTX)
+    expect(text).toContain('1 output(s). Values withheld')
+    expect(text).not.toContain('seen hi')
+  })
+
+  it('reports dispatch without implying completion or output verification', async () => {
+    designer.testAction.mockResolvedValue({ contextId: CTX, status: 'dispatched', state: 'DISPATCHED', outputs: null })
+    const { text } = await call('test_flow_action', { sys_id: A, inputs: {} })
+    expect(text).toContain(`dispatched, context ${CTX}`)
+    expect(text).toContain('get_flow_context_status')
+    expect(text).not.toMatch(/completed|output/)
+  })
+
+  it.each([[], ['Step instances could not be checked: unavailable.']].map(warnings => ({ warnings })))('does not infer step absence from an empty list with warnings $warnings', async ({ warnings }) => {
+    designer.deleteAction.mockResolvedValue({ sysId: A, scope: 'global', deleted: true, stepInstancesRemaining: [], warnings })
+    const { text } = await call('delete_flow_action', { sys_id: A, confirm: A })
+    expect(text).toContain('read back as gone')
+    expect(text).toContain('check may have failed')
+    expect(text).not.toContain('No step instances point at it')
+    for (const warning of warnings) expect(text).toContain(warning)
+  })
+
+  it('reports remaining step instances when found', async () => {
+    designer.deleteAction.mockResolvedValue({ sysId: A, scope: 'global', deleted: true, stepInstancesRemaining: [CTX], warnings: [] })
+    const { text } = await call('delete_flow_action', { sys_id: A, confirm: A })
+    expect(text).toContain(`Step instances still pointing at it: ${CTX}`)
   })
 
   it('delete_flow_action refuses when confirm differs', async () => {
@@ -181,13 +206,34 @@ const fenced = (text: string): unknown => {
 }
 
 describe('structured credential redaction', () => {
-  it('test_flow_action masks an output whose key names a credential, in the {value, hasValue} shape, as valid JSON', async () => {
-    designer.testAction.mockResolvedValue({ contextId: CTX, status: 'complete', state: 'COMPLETE',
-      outputs: { access_token: { value: 'tok-SYNTH-123', displayValue: 'tok-SYNTH-123', hasValue: true }, result: { value: 'seen hi', hasValue: true } } })
-    const { text } = await call('test_flow_action', { sys_id: A, inputs: { message: 'hi' }, wait: true })
-    expect(text).not.toContain('tok-SYNTH-123')
-    expect(fenced(text)).toEqual({ access_token: '[redacted]', result: { value: 'seen hi', hasValue: true } })
-    expect(text).toContain('1 credential-like value(s)')
+  it('withholds neutral password2 outputs after core drops their types, including display values and free-form fields', async () => {
+    designer.testAction.mockResolvedValue({ contextId: 'context-SYNTH', status: 'complete', state: 'state-SYNTH',
+      outputs: { pin: { value: 'pin-SYNTH', displayValue: 'display-SYNTH', hasValue: true },
+        access_token: { value: 'tok-SYNTH', hasValue: true }, 'name-SYNTH': { value: { nested: 'nested-SYNTH' }, hasValue: true } } })
+    const result = await client.callTool({ name: 'test_flow_action', arguments: { sys_id: A, inputs: {}, wait: true } })
+    expect(JSON.stringify(result)).not.toContain('SYNTH')
+    expect(JSON.stringify(result)).toContain('3 output(s). Values withheld')
+    expect(designer.getDefinition).not.toHaveBeenCalled()
+  })
+
+  it.each(['definition_invalid', 'action_test_outputs_missing'])('omits free-form paths and output names for %s', async (code) => {
+    designer.testAction.mockRejectedValue(new CoreError(code, 'message-SYNTH', { path: 'path-SYNTH', missing: ['missing-SYNTH'] }))
+    const { text, isError } = await call('test_flow_action', { sys_id: A, inputs: {}, wait: true })
+    expect(isError).toBe(true)
+    expect(text).toContain(code)
+    expect(text).not.toMatch(/SYNTH|in the detail/)
+  })
+
+  it('keeps test failure remediation and context without echoing instance messages or detail values', async () => {
+    designer.testAction.mockRejectedValue(new CoreError('action_test_failed', 'message-SYNTH', {
+      contextId: CTX, state: 'state-SYNTH', providerMessage: 'provider-SYNTH', missing: ['missing-SYNTH'],
+    }))
+    const result = await client.callTool({ name: 'test_flow_action', arguments: { sys_id: A, inputs: {}, wait: true } })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).not.toContain('SYNTH')
+    expect(JSON.stringify(result)).toContain('action_test_failed')
+    expect(JSON.stringify(result)).toContain(CTX)
+    expect(JSON.stringify(result)).toContain('get_flow_execution_report')
   })
 
   it('get_flow_action_definition masks a value beside a credential name, keeps the document parseable, and says not to pass it back as-is', async () => {

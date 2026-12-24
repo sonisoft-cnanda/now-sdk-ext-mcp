@@ -4098,7 +4098,7 @@ Create, change, export, publish, diagnose, copy and delete Flow Designer flows t
 | `create_flow` | Create a draft flow or subflow from a manifest (`manifest`, `update_set`; `dry_run`). Everything is resolved before the first write; a failed create says what happened to the draft. | write |
 | `plan_flow_update` | What `update_flow` would change (`flow`, `manifest`, `allow_published`): changes before and after, steps and values a whole manifest leaves out (kept, never deleted). Nothing locked or written. | read |
 | `update_flow` | Apply a partial manifest or an edited export (`flow`, `manifest`, `allow_published`, `preview`, `update_set`) under the edit lock; read-back proves only the requested parts changed. | write |
-| `export_flow` | A flow as a manifest create and update take (`for_create`, `action_type_by`, `scope`), with what cannot be replayed listed. | read |
+| `export_flow` | Export a flow as a manifest (`for_create`, `action_type_by`, `scope`) with replay warnings. The exporter loses field types, so trigger and step input maps, logic assignments and subflow defaults without a known safe type are masked in both modes. Replace or omit `[redacted]` values before create or update. | read |
 | `publish_flow` | Activate a flow or subflow (`flow`, `update_set`). **It then runs on its trigger.** Read back: active, master snapshot, publish version; capture. | execute, write |
 | `activate_flow_actions` | Publish custom actions through the activation endpoint (`action_sys_ids`, 1–20; `allow_script_fallback`, a background script, which needs execute). Per-action outcomes as answered. | execute, write |
 | `get_flow_health` | Can the flow run: published, engine version, active, one stored trigger with a table, a non-empty condition; plus the stored trigger. | read |
@@ -4140,8 +4140,8 @@ Custom Flow Designer actions (`sys_hub_action_type_definition`) authored as one 
 | `validate_flow_action_definition` | Structural check of a `definition` (optional `sys_id`, `scope`), without contacting the instance. | read |
 | `create_flow_action` | Create from a full `definition` in a `scope` (`update_set`); saved once, read back, capture checked. A failure after the record exists names it. | execute, write |
 | `update_flow_action` | Replace with a full document from `get_flow_action_definition`, changed (`sys_id`, `definition`, `update_set`). | execute, write |
-| `test_flow_action` | Test-run with `inputs` (`wait`, `timeout_seconds` 1–600); returns real outputs, credential-like ones redacted. **Runs for real.** A dispatch that got no usable answer is an unknown outcome: check recent runs before retrying. | execute, write |
-| `delete_flow_action` | **Permanently delete** (`sys_id`, `confirm` = `sys_id`), proven gone, with step instances still pointing at it. | write |
+| `test_flow_action` | **Runs for real** with `inputs` (`wait`, `timeout_seconds` 1–600). With `wait`, reports completion and output count only. Runtime output types are unavailable, so even a neutral name could hide a password. Values and free-form error details are withheld. A dispatch that got no usable answer is an unknown outcome: check recent runs before retrying. | execute, write |
+| `delete_flow_action` | **Permanently delete** (`sys_id`, `confirm` = `sys_id`) and verify the action is gone. Reports remaining step instances when found; an empty list does not prove none remain because the check can fail. | write |
 
 ---
 
