@@ -171,6 +171,10 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
 
     // ---- scripting: arbitrary server-side JavaScript with the caller's rights.
     execute_script: ARBITRARY,
+    run_fix_script: ARBITRARY,
+    preview_script_rollback: READ,
+    // Reverts records with the platform's own worker; it runs no script, so it needs no execute.
+    rollback_script_execution: OVERWRITE_ONCE,
 
     // ---- flows: running one executes whatever the flow author wrote.
     execute_flow: ARBITRARY,

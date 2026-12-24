@@ -152,6 +152,11 @@ import {
   registerListPluginsTool,
 } from "../tools/discovery.js";
 import {
+  registerPreviewScriptRollbackTool,
+  registerRollbackScriptExecutionTool,
+  registerRunFixScriptTool,
+} from "../tools/script-rollback.js";
+import {
   registerExecuteScriptTool,
 } from "../tools/execute-script.js";
 import {
@@ -369,6 +374,9 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   list_plugins: registerListPluginsTool,
   // ---- execute-script
   execute_script: registerExecuteScriptTool,
+  preview_script_rollback: registerPreviewScriptRollbackTool,
+  rollback_script_execution: registerRollbackScriptExecutionTool,
+  run_fix_script: registerRunFixScriptTool,
   // ---- find-atf-tests
   find_atf_tests: registerFindAtfTestsTool,
   // ---- flow
