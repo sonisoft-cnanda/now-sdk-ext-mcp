@@ -43,6 +43,36 @@ import {
 } from "../tools/workflow-read.js";
 import { registerRepairStoreAppTool } from "../tools/store-repair.js";
 import { registerGetFlowDefinitionTool, registerSendFlowMessageTool } from "../tools/flow-design.js";
+import {
+  registerActivateFlowActionsTool,
+  registerCheckFlowPublishReadinessTool,
+  registerCopyFlowVerifiedTool,
+  registerCreateFlowTool,
+  registerDeleteFlowTool,
+  registerExplainFlowRunTool,
+  registerExportFlowTool,
+  registerGetFlowEditLockStatusTool,
+  registerGetFlowExecutionReportTool,
+  registerGetFlowHealthTool,
+  registerGetFlowSettingsTool,
+  registerListFlowExecutionsTool,
+  registerPlanFlowUpdateTool,
+  registerPublishFlowTool,
+  registerReleaseFlowEditLockTool,
+  registerSetFlowSettingsTool,
+  registerTestFlowWithRecordTool,
+  registerTestSubflowTool,
+  registerUpdateFlowTool,
+} from "../tools/flow-authoring.js";
+import {
+  registerCreateFlowActionTool,
+  registerDeleteFlowActionTool,
+  registerGetFlowActionDefinitionTool,
+  registerListFlowActionStepTypesTool,
+  registerTestFlowActionTool,
+  registerUpdateFlowActionTool,
+  registerValidateFlowActionDefinitionTool,
+} from "../tools/flow-action-design.js";
 import { registerCreateBrowserSessionTool, registerDeleteBrowserSessionTool } from "../tools/browser-session.js";
 import {
   registerDebugFlowBreakpointsTool,
@@ -122,6 +152,11 @@ import {
   registerListPluginsTool,
 } from "../tools/discovery.js";
 import {
+  registerPreviewScriptRollbackTool,
+  registerRollbackScriptExecutionTool,
+  registerRunFixScriptTool,
+} from "../tools/script-rollback.js";
+import {
   registerExecuteScriptTool,
 } from "../tools/execute-script.js";
 import {
@@ -144,6 +179,7 @@ import {
   registerCheckInstanceHealthTool,
 } from "../tools/health.js";
 import {
+  registerChangeKbArticleStateTool,
   registerCreateKbArticleTool,
   registerCreateKbCategoryTool,
   registerGetKbArticleTool,
@@ -242,6 +278,34 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   // ---- flow design and messages
   get_flow_definition: registerGetFlowDefinitionTool,
   send_flow_message: registerSendFlowMessageTool,
+  // ---- flow authoring and lifecycle
+  activate_flow_actions: registerActivateFlowActionsTool,
+  check_flow_publish_readiness: registerCheckFlowPublishReadinessTool,
+  copy_flow_verified: registerCopyFlowVerifiedTool,
+  create_flow: registerCreateFlowTool,
+  delete_flow: registerDeleteFlowTool,
+  explain_flow_run: registerExplainFlowRunTool,
+  export_flow: registerExportFlowTool,
+  get_flow_edit_lock_status: registerGetFlowEditLockStatusTool,
+  get_flow_execution_report: registerGetFlowExecutionReportTool,
+  get_flow_health: registerGetFlowHealthTool,
+  get_flow_settings: registerGetFlowSettingsTool,
+  list_flow_executions: registerListFlowExecutionsTool,
+  plan_flow_update: registerPlanFlowUpdateTool,
+  publish_flow: registerPublishFlowTool,
+  release_flow_edit_lock: registerReleaseFlowEditLockTool,
+  set_flow_settings: registerSetFlowSettingsTool,
+  test_flow_with_record: registerTestFlowWithRecordTool,
+  test_subflow: registerTestSubflowTool,
+  update_flow: registerUpdateFlowTool,
+  // ---- custom flow actions
+  create_flow_action: registerCreateFlowActionTool,
+  delete_flow_action: registerDeleteFlowActionTool,
+  get_flow_action_definition: registerGetFlowActionDefinitionTool,
+  list_flow_action_step_types: registerListFlowActionStepTypesTool,
+  test_flow_action: registerTestFlowActionTool,
+  update_flow_action: registerUpdateFlowActionTool,
+  validate_flow_action_definition: registerValidateFlowActionDefinitionTool,
   // ---- browser sessions for Playwright
   create_browser_session: registerCreateBrowserSessionTool,
   delete_browser_session: registerDeleteBrowserSessionTool,
@@ -310,6 +374,9 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   list_plugins: registerListPluginsTool,
   // ---- execute-script
   execute_script: registerExecuteScriptTool,
+  preview_script_rollback: registerPreviewScriptRollbackTool,
+  rollback_script_execution: registerRollbackScriptExecutionTool,
+  run_fix_script: registerRunFixScriptTool,
   // ---- find-atf-tests
   find_atf_tests: registerFindAtfTestsTool,
   // ---- flow
@@ -327,6 +394,7 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   // ---- health
   check_instance_health: registerCheckInstanceHealthTool,
   // ---- knowledge
+  change_kb_article_state: registerChangeKbArticleStateTool,
   create_kb_article: registerCreateKbArticleTool,
   create_kb_category: registerCreateKbCategoryTool,
   get_kb_article: registerGetKbArticleTool,

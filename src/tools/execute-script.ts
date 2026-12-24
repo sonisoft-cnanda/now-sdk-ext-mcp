@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BackgroundScriptExecutor } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { scriptOutcome, scriptStopResult, timeoutParam } from "../common/script-run-text.js";
 
 /** The `code` core puts on ScriptScopeError. */
 const SCRIPT_SCOPE_ERROR_CODE = "NEX_SCRIPT_SCOPE_UNAVAILABLE";
@@ -35,7 +36,9 @@ export function registerExecuteScriptTool(server: McpServer): void {
         "In a scoped app, use gs.info() for output: gs.print() is global-only.\n\n" +
         "IMPORTANT: This executes code directly on the ServiceNow instance. " +
         "Always review scripts before execution and prefer read-only operations " +
-        "unless modification is explicitly intended.",
+        "unless modification is explicitly intended. For a script that changes records, set " +
+        "record_for_rollback so the change can be undone (preview_script_rollback, rollback_script_execution). " +
+        "A script that fails keeps what it wrote before failing. It is never retried automatically.",
       inputSchema: {
         instance: z
           .string()
@@ -83,9 +86,14 @@ export function registerExecuteScriptTool(server: McpServer): void {
             'Example: { "table": "incident", "field": "priority" } replaces ' +
             "{table} and {field} in the script."
           ),
+        record_for_rollback: z
+          .boolean()
+          .optional()
+          .describe("Record what the script changes so the run can be undone. Default false."),
+        timeout_seconds: timeoutParam("No limit by default."),
       },
     },
-    async ({ instance, script, scope, params }) => {
+    async ({ instance, script, scope, params, record_for_rollback, timeout_seconds }) => {
       try {
         // Apply parameter substitutions if provided
         let processedScript = script;
@@ -96,43 +104,23 @@ export function registerExecuteScriptTool(server: McpServer): void {
           }
         }
 
-        const result = await withConnectionRetry(instance, async (snInstance) => {
-          const executor = new BackgroundScriptExecutor(snInstance, scope);
-          return await executor.executeScript(processedScript, scope, snInstance);
-        });
+        // Not retried: when the connection fails the script may have run, and a second run would apply its writes twice.
+        const result = await withConnectionRetry(
+          instance,
+          async (snInstance) => {
+            const executor = new BackgroundScriptExecutor(snInstance, scope);
+            return await executor.executeScript(processedScript, scope, snInstance, {
+              ...(record_for_rollback ? { recordForRollback: true } : {}),
+              ...(timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {}),
+            });
+          },
+          { retry: false }
+        );
 
-        if (!result || !result.scriptResults) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Script executed but returned no output. If you expected output, make sure your script uses gs.print() or gs.info() (gs.info() in a scoped app, where gs.print() prints nothing).",
-              },
-            ],
-          };
-        }
-
-        // Build structured output
-        const scriptLines = result.scriptResults
-          .filter((line) => line.line && line.line.trim().length > 0)
-          .map((line) => line.line);
-
-        const output = scriptLines.join("\n");
-
-        // Include affected records info if present
-        let fullOutput = output;
-        if (result.affectedRecords) {
-          fullOutput += `\n\n[Affected Records: ${result.affectedRecords}]`;
-        }
-
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: fullOutput || "(Script produced no output)",
-            },
-          ],
-        };
+        const silent = !result.platformError && !result.cancelledByPlatform && !result.output.some((line) => line.trim());
+        return scriptOutcome(result, silent
+          ? ["If you expected output, use gs.info(), or in global gs.print() (it prints nothing in a scoped app)."]
+          : []);
       } catch (error) {
         const message =
           error instanceof Error ? error.message : String(error);
@@ -143,6 +131,8 @@ export function registerExecuteScriptTool(server: McpServer): void {
         // without that export cannot break this module at load.
         const isScopeError =
           (error as { code?: unknown } | null)?.code === SCRIPT_SCOPE_ERROR_CODE;
+        const stopped = scriptStopResult(error);
+        if (stopped) return stopped;
         return {
           content: [
             {

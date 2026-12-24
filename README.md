@@ -45,7 +45,7 @@ npm run build
 
 ### Configure Credentials
 
-> **Breaking change when upgrading from v5.6.0 or earlier.** MCP now selects its bundled credential store by default. If your aliases are in the ServiceNow SDK store, import them with `nex-mcp-auth import --from now-sdk` from a session that can read that store, or set `SN_CRED_STORE_DISABLE=1` in your MCP client configuration to keep using the SDK store. Use `--from keyring` when importing aliases from SDK 4.13 or earlier.
+> **Breaking change when upgrading from v5.x or earlier.** MCP now selects its bundled credential store by default. If your aliases are in the ServiceNow SDK store, import them with `nex-mcp-auth import --from now-sdk` from a session that can read that store, or set `SN_CRED_STORE_DISABLE=1` in your MCP client configuration to keep using the SDK store. Use `--from keyring` when importing aliases from SDK 4.13 or earlier.
 >
 > Leaving `SN_CRED_STORE_DISABLE` unset or empty, or setting it to `0` or `false` (case-insensitive), selects the bundled store.
 
@@ -303,6 +303,8 @@ Live behavior validation used an Australia instance; Zurich validation remains o
 ## Available Tools
 
 See **[TOOLS.md](TOOLS.md)** for the full list of available tools with parameters and examples.
+
+Flow Designer flows and custom actions can be authored end to end: create a flow from a JSON manifest, plan and apply updates, export, publish, check health, explain why a flow did or did not run for a record, test it against a record, and delete it. Flow and custom action saves are read back and their update-set capture checked; settings changes, activation and deletes do not claim capture. See [Flow authoring and lifecycle](TOOLS.md#flow-authoring-and-lifecycle) and [Custom flow actions](TOOLS.md#custom-flow-actions).
 
 ## Environment Variables
 

@@ -172,6 +172,10 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
 
     // ---- scripting: arbitrary server-side JavaScript with the caller's rights.
     execute_script: ARBITRARY,
+    run_fix_script: ARBITRARY,
+    preview_script_rollback: READ,
+    // Reverts records with the platform's own worker; it runs no script, so it needs no execute.
+    rollback_script_execution: OVERWRITE_ONCE,
 
     // ---- flows: running one executes whatever the flow author wrote.
     execute_flow: ARBITRARY,
@@ -191,6 +195,47 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     // Resumes a paused execution, which then runs whatever the flow author wrote next; sent from a
     // background script, so it needs execute as well as write.
     send_flow_message: ARBITRARY,
+
+    // ---- flow authoring and lifecycle. Each class follows what core's permission gate requires of the requests the
+    // tool sends (asserted in flow-authoring-policy.test.ts): a flow save is a GraphQL mutation plus version and lock
+    // writes (write); publishing, activation and test runs are floored at write + execute.
+    // Draft creation adds a flow; a repeat adds another.
+    create_flow: CREATE,
+    // Preview only: reads and plans, nothing is locked or written.
+    plan_flow_update: READ,
+    // Overwrites the working definition; a repeat is refused or adds another version (deleteSteps targets are gone).
+    update_flow: OVERWRITE_ONCE,
+    export_flow: READ,
+    // The flow starts running on its trigger.
+    publish_flow: ARBITRARY,
+    activate_flow_actions: ARBITRARY,
+    get_flow_health: READ,
+    check_flow_publish_readiness: READ,
+    explain_flow_run: READ,
+    list_flow_executions: READ,
+    get_flow_execution_report: READ,
+    test_flow_with_record: ARBITRARY,
+    test_subflow: ARBITRARY,
+    get_flow_settings: READ,
+    // Sets levels to given values (previews unless confirmed); a repeat is a no-op.
+    set_flow_settings: SET,
+    copy_flow_verified: CREATE,
+    // A repeat is refused (flow_not_found).
+    delete_flow: OVERWRITE_ONCE,
+    get_flow_edit_lock_status: READ,
+    // Releasing ends an editor's session (a live Flow Designer tab's next save fails); a repeat releases nothing.
+    release_flow_edit_lock: OVERWRITE,
+
+    // ---- custom Flow Designer actions. Saving a definition is floored at write + execute (it can carry script
+    // steps), and a test runs the steps; deleting the record needs write only.
+    list_flow_action_step_types: READ,
+    get_flow_action_definition: READ,
+    // Pure structural check: no instance call at all.
+    validate_flow_action_definition: READ,
+    create_flow_action: { ...CREATE, verbs: ["execute", "write"] },
+    update_flow_action: { ...OVERWRITE, verbs: ["execute", "write"] },
+    test_flow_action: ARBITRARY,
+    delete_flow_action: OVERWRITE_ONCE,
 
     // ---- browser sessions for Playwright. Deleting the file is local cleanup and stays permitted.
     create_browser_session: BROWSER_SESSION,
@@ -225,8 +270,9 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     get_kb_article: READ,
     create_kb_article: CREATE,
     update_kb_article: OVERWRITE,
-    // A state transition to published; repeating leaves it published.
-    publish_kb_article: SET,
+    // Both run the knowledge base's own flow or workflow, which someone else authored, through a background script.
+    publish_kb_article: ARBITRARY,
+    change_kb_article_state: ARBITRARY,
 
     // ---- lookups
     lookup_app: READ,

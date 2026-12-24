@@ -16,8 +16,11 @@
 # Every tool accepts an optional "instance" parameter (the auth alias)
 # If omitted, the SN_AUTH_ALIAS environment variable is used
 
-# Auth aliases are configured via the ServiceNow SDK CLI:
-now-sdk auth add --alias dev --host https://dev12345.service-now.com
+# Auth aliases are configured with the bundled command:
+nex-mcp-auth add dev12345 --alias dev --type oauth
+
+# Or import the aliases you already use with now-sdk:
+nex-mcp-auth import --from now-sdk
 ```
 
 ---
@@ -45,6 +48,8 @@ All tools at a glance:
 | `list_plugins` | List platform plugins with active status |
 | **Script Execution** | |
 | `execute_script` | Execute JavaScript via Scripts - Background (full GlideSystem API) |
+| `preview_script_rollback` / `rollback_script_execution` | What undoing a recorded run would revert / undo it |
+| `run_fix_script` | Show, and with `confirm` run, a stored fix script |
 | **Code & Scripts** | |
 | `code_search` | Search for code across the instance (business rules, script includes, etc.) |
 | `list_code_search_groups` | List available code search groups |
@@ -155,9 +160,10 @@ All tools at a glance:
 | `create_kb_category` | Create a KB category |
 | `list_kb_articles` | List article summaries with filtering |
 | `get_kb_article` | Get full article content |
-| `create_kb_article` | Create a new article (draft by default) |
+| `create_kb_article` | Create a new article (always a draft) |
 | `update_kb_article` | Update an existing article |
-| `publish_kb_article` | Publish a draft article |
+| `publish_kb_article` | Publish a draft through the base's publish flow; may end in review, not published |
+| `change_kb_article_state` | Retire, republish, recall or check out an article |
 | **CMDB** | |
 | `get_cmdb_relationships` | Get direct CI relationships (upstream/downstream) |
 | `traverse_cmdb_graph` | BFS traversal of CMDB relationship graph |
@@ -322,12 +328,12 @@ var content = sa.getContent('sys_attachment', attachment_sys_id);
 // execute_script with scope: "x_acme_my_app" runs in that app's context
 ```
 
-**Parameter substitution** — The `execute_script` tool supports a `params` object. Reference params in your script with `${key}`:
+**Parameter substitution** — The `execute_script` tool supports a `params` object. Reference params in your script with `{key}`:
 
 ```javascript
 // Tool call: execute_script({ script: "...", params: { table: "incident", field: "priority", value: "1" } })
-var gr = new GlideRecord('${table}');
-gr.addQuery('${field}', '${value}');
+var gr = new GlideRecord('{table}');
+gr.addQuery('{field}', '{value}');
 gr.query();
 gs.print('Count: ' + gr.getRowCount());
 ```
@@ -656,9 +662,13 @@ Execute JavaScript on the instance via Scripts - Background. Full GlideSystem AP
 | `instance` | string | no | env var | Auth alias |
 | `script` | string | yes | — | JavaScript code to execute |
 | `scope` | string | no | `"global"` | Application scope |
-| `params` | object | no | — | Key-value pairs for `${key}` substitution |
+| `params` | object | no | — | Key-value pairs for `{key}` substitution |
+| `record_for_rollback` | boolean | no | `false` | Record what the script changes so the run can be undone |
+| `timeout_seconds` | number | no | none | Cancel the script on the instance after this long |
 
 > **Warning**: This executes code directly on the instance. Prefer read-only operations unless modification is explicitly intended.
+
+For a script that changes records, set `record_for_rollback: true` and keep the execution id from the result. To undo it, call `preview_script_rollback`, show the user what would be reverted, and call `rollback_script_execution` when they agree. `execute_script` is not retried after a connection error: the script may have run, so check before running it again. If a result says a script may still be running, do not run it again.
 
 ```
 # Count active incidents
@@ -666,7 +676,7 @@ execute_script(script: "var gr = new GlideRecord('incident'); gr.addQuery('activ
 
 # With parameter substitution
 execute_script(
-  script: "var gr = new GlideRecord('${table}'); gr.addQuery('active', true); gr.query(); gs.print(gr.getRowCount());",
+  script: "var gr = new GlideRecord('{table}'); gr.addQuery('active', true); gr.query(); gs.print(gr.getRowCount());",
   params: { table: "incident" }
 )
 
@@ -1064,9 +1074,10 @@ submit_catalog_request(catalog_item_sys_id: "<item-id>", variables: { requested_
 | `create_kb_category` | `label`, `knowledge_base_sys_id` | Create category |
 | `list_kb_articles` | `knowledge_base_sys_id`, `workflow_state`, `text_search` | List articles |
 | `get_kb_article` | `sys_id` | Full article content |
-| `create_kb_article` | `short_description`, `knowledge_base_sys_id`, `text` | Create (draft by default) |
-| `update_kb_article` | `sys_id`, field updates | Update article |
-| `publish_kb_article` | `sys_id` | Set workflow_state to published |
+| `create_kb_article` | `short_description`, `knowledge_base_sys_id`, `text` | Create (always a draft) |
+| `update_kb_article` | `sys_id`, field updates | Update article (not its state) |
+| `publish_kb_article` | `sys_id`, `preview` | Run the base's publish flow. Where approval is required the article is in review afterwards, NOT published: say so |
+| `change_kb_article_state` | `action` (retire, republish, recall, checkout), `article`, `replacement`, `preview` | Change the state through the base's own flows |
 
 ---
 
@@ -1347,7 +1358,7 @@ Step 4: Test with execute_script
 # Create an article
 → create_kb_article(short_description: "VPN Troubleshooting Guide", knowledge_base_sys_id: "<kb-id>", category_sys_id: "<cat-id>", text: "<p>Steps to troubleshoot VPN...</p>")
 
-# Publish when ready
+# Publish when ready (where the base requires approval it goes to review instead; the result says which)
 → publish_kb_article(sys_id: "<article-id>")
 ```
 
@@ -1390,7 +1401,7 @@ Step 4: Test with execute_script
 | Explain a field | `explain_field` | `table`, `field` |
 | Find a table | `lookup_table` | `search_term` |
 | Find an application | `lookup_app` | `search_term`, `type` |
-| Run a script | `execute_script` | `script`, `scope`, `params` |
+| Run a script | `execute_script` | `script`, `scope`, `params`, `record_for_rollback`, `timeout_seconds` |
 | Test a flow (draft) | `test_flow` | `flow_id`, `output_map` |
 | Run a published flow | `execute_flow` | `scoped_name`, `inputs`, `mode` |
 | Check flow result | `get_flow_execution_details` | `context_id` |
@@ -1439,9 +1450,9 @@ Step 4: Test with execute_script
 | Error | Cause | Resolution |
 |-------|-------|------------|
 | `No instance specified` | No `instance` parameter and no `SN_AUTH_ALIAS` env var | Pass `instance` or set `SN_AUTH_ALIAS` |
-| `No credentials found for auth alias "xxx"` | Alias not configured | Run `now-sdk auth add --alias xxx --host https://...` |
+| `No credentials found for auth alias "xxx"` | Alias not configured | Check `get_auth_status`, then run `nex-mcp-auth add <instance> --alias xxx` or `nex-mcp-auth import --from now-sdk` |
 | `ECONNREFUSED` | Instance unreachable | Check instance URL and network connectivity |
-| `401 Unauthorized` | Invalid or expired credentials | Reconfigure: `now-sdk auth add --alias <alias>` |
+| `401 Unauthorized` | Invalid or expired credentials | Sign in again: `nex-mcp-auth add <instance> --alias <alias>` |
 | `ACL restriction` | Insufficient permissions | Ensure the authenticated user has required roles |
 | `role elevation failed: not_elevatable` | The user may not elevate to security_admin | Report it; do not grant the role or switch credentials |
 | `partially_applied` (ACL tools) | An ACL create or delete stopped part way | `get_acl` the named ACL and report; do not retry blindly |

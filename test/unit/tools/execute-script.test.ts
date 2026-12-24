@@ -15,7 +15,11 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   BackgroundScriptExecutor: jest.fn().mockImplementation(() => ({
     executeScript: mockExecuteScript,
   })),
+  redactMessage: (m: string) => m,
 }))
+/** A finished run as core returns it. */
+const ran = (output: string[], extra: object = {}) =>
+  ({ output, executionHistoryId: null, rollbackRequested: false, platformError: null, cancelledByPlatform: false, ...extra })
 
 // Dynamic import after mocks (required for ESM)
 const { registerExecuteScriptTool } = await import('../../../src/tools/execute-script.js')
@@ -74,13 +78,7 @@ describe('execute_script tool', () => {
   describe('script execution', () => {
     it('should execute a script and return output lines', async () => {
       // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: [
-          { line: 'Hello from ServiceNow', },
-          { line: 'Record count: 42', },
-        ],
-        affectedRecords: null,
-      })
+      mockExecuteScript.mockResolvedValue(ran(['Hello from ServiceNow', 'Record count: 42']))
 
       const result = await client.callTool({
         name: 'execute_script',
@@ -99,9 +97,7 @@ describe('execute_script tool', () => {
 
     it('should pass the instance alias to getServiceNowInstance', async () => {
       // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: [{ line: 'ok' }],
-      })
+      mockExecuteScript.mockResolvedValue(ran(['ok']))
 
       await client.callTool({
         name: 'execute_script',
@@ -111,14 +107,12 @@ describe('execute_script tool', () => {
         },
       })
 
-      expect(mockWithConnectionRetry).toHaveBeenCalledWith('myinstance', expect.any(Function))
+      expect(mockWithConnectionRetry).toHaveBeenCalledWith('myinstance', expect.any(Function), { retry: false })
     })
 
     it('should pass undefined when instance is not provided', async () => {
       // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: [{ line: 'ok' }],
-      })
+      mockExecuteScript.mockResolvedValue(ran(['ok']))
 
       await client.callTool({
         name: 'execute_script',
@@ -127,14 +121,12 @@ describe('execute_script tool', () => {
         },
       })
 
-      expect(mockWithConnectionRetry).toHaveBeenCalledWith(undefined, expect.any(Function))
+      expect(mockWithConnectionRetry).toHaveBeenCalledWith(undefined, expect.any(Function), { retry: false })
     })
 
     it('should default scope to global', async () => {
       // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: [{ line: 'ok' }],
-      })
+      mockExecuteScript.mockResolvedValue(ran(['ok']))
 
       await client.callTool({
         name: 'execute_script',
@@ -156,9 +148,7 @@ describe('execute_script tool', () => {
   describe('parameter substitution', () => {
     it('should replace {placeholders} with param values', async () => {
       // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: [{ line: 'Found 5 records' }],
-      })
+      mockExecuteScript.mockResolvedValue(ran(['Found 5 records']))
 
       await client.callTool({
         name: 'execute_script',
@@ -179,9 +169,7 @@ describe('execute_script tool', () => {
 
     it('should pass script unchanged when no params are provided', async () => {
       // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: [{ line: 'ok' }],
-      })
+      mockExecuteScript.mockResolvedValue(ran(['ok']))
 
       const originalScript = 'gs.print("hello");'
       await client.callTool({
@@ -199,68 +187,70 @@ describe('execute_script tool', () => {
   })
 
   describe('output formatting', () => {
-    it('should include affected records when present', async () => {
-      // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: [{ line: 'Updated records' }],
-        affectedRecords: '3',
-      })
+    const call = async (args: object = {}) => {
+      const r: any = await client.callTool({ name: 'execute_script', arguments: { script: 'x', ...args } })
+      return { text: r.content[0].text as string, isError: r.isError === true }
+    }
 
-      const result = await client.callTool({
-        name: 'execute_script',
-        arguments: {
-          instance: 'testinstance',
-          script: '...',
-          scope: 'global',
-        },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Affected Records: 3')
+    it('returns the output as it was printed, with the execution id after it', async () => {
+      mockExecuteScript.mockResolvedValue(ran(['one', '', '  {"a": "<b>"}'], { executionHistoryId: 'a'.repeat(32) }))
+      expect((await call()).text).toBe(`one\n\n  {"a": "<b>"}\n\nExecution id: ${'a'.repeat(32)}`)
+      mockExecuteScript.mockResolvedValue(ran(['one']))
+      expect((await call()).text).toBe('one')
     })
 
-    it('should return a helpful message when script produces no output', async () => {
-      // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: null,
-      })
-
-      const result = await client.callTool({
-        name: 'execute_script',
-        arguments: {
-          instance: 'testinstance',
-          script: 'var x = 1;',
-          scope: 'global',
-        },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('no output')
-      expect(text).toContain('gs.print()')
+    it('says how to get output when there is none', async () => {
+      mockExecuteScript.mockResolvedValue(ran([]))
+      const r = await call()
+      expect(r.isError).toBe(false)
+      expect(r.text).toContain('no output')
+      expect(r.text).toContain('gs.print()')
     })
 
-    it('should filter out empty lines from output', async () => {
-      // withConnectionRetry uses default mock implementation
-      mockExecuteScript.mockResolvedValue({
-        scriptResults: [
-          { line: 'line one' },
-          { line: '' },
-          { line: '   ' },
-          { line: 'line two' },
-        ],
-      })
+    it('passes the options, and nothing when they are not given', async () => {
+      mockExecuteScript.mockResolvedValue(ran(['x'], { executionHistoryId: 'a'.repeat(32), rollbackRequested: true }))
+      expect((await call({ record_for_rollback: true, timeout_seconds: 5 })).text).toContain('Recorded for rollback')
+      expect(mockExecuteScript.mock.calls[0][3]).toEqual({ recordForRollback: true, timeoutMs: 5000 })
+      await call()
+      expect(mockExecuteScript.mock.calls[1][3]).toEqual({})
+      expect((await call({ timeout_seconds: 0 })).isError).toBe(true)
+      expect(mockExecuteScript).toHaveBeenCalledTimes(2)
+    })
 
-      const result = await client.callTool({
-        name: 'execute_script',
-        arguments: {
-          instance: 'testinstance',
-          script: '...',
-          scope: 'global',
-        },
-      })
+    it('is never retried: the script may have run', async () => {
+      mockExecuteScript.mockResolvedValue(ran(['x']))
+      await call()
+      expect((mockWithConnectionRetry.mock.calls[0] as any[])[2]).toEqual({ retry: false })
+    })
 
-      const text = (result.content as any[])[0].text
-      expect(text).toBe('line one\nline two')
+    it('a script that failed, or that the platform ended, is a tool error with its output', async () => {
+      mockExecuteScript.mockResolvedValue(ran(['before', 'Script execution error: boom'], { platformError: 'Script execution error: boom' }))
+      expect(await call()).toMatchObject({ isError: true, text: expect.stringMatching(/^before\n.*boom[^]*What it wrote before that stays/) })
+      mockExecuteScript.mockResolvedValue(ran([], { cancelledByPlatform: true }))
+      expect(await call()).toMatchObject({ isError: true, text: expect.stringContaining('ended the script') })
+    })
+
+    it('a script that completed before the cancel is an ordinary result that says it ran', async () => {
+      const result = ran(['late'], { executionHistoryId: 'a'.repeat(32), rollbackRequested: true })
+      const error = Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 5000, cancel: { status: 'finished', message: 'm' }, result })
+      mockExecuteScript.mockRejectedValue(error)
+      const r = await call({ timeout_seconds: 5 })
+      expect(r.isError).toBe(false)
+      expect(r.text).toMatch(/^late\n[^]*It ran: do not run it again\.\nExecution id: a{32}\nRecorded for rollback/)
+      expect(r.text).not.toContain('did not finish')
+      error.result = ran([], { platformError: 'Script execution error: boom' })
+      expect((await call({ timeout_seconds: 5 })).isError).toBe(true)
+    })
+
+    it.each([
+      ['cancelled', /The instance cancelled it/, false], ['not_confirmed', /STILL BE RUNNING/, true], ['failed', /STILL BE RUNNING/, true],
+    ])('a stop that is %s says what is known', async (status, message, running) => {
+      mockExecuteScript.mockRejectedValue(Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 5000, cancel: { status, message: 'm' } }))
+      const r = await call({ timeout_seconds: 5 })
+      expect(r.isError).toBe(true)
+      expect(r.text).toMatch(message as RegExp)
+      expect(r.text).toContain('did not finish in 5 seconds')
+      expect(r.text.includes('list_transactions')).toBe(running)
     })
   })
 
