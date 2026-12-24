@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
@@ -135,6 +136,9 @@ async function main(args: string[]): Promise<number> {
       "Upgrade the MCP package to a release with native credential support.\n");
     return 1;
   }
+  // sn-credstore looks for the SDK's keyring module next to the launcher. A global install starts through a symlink
+  // in the prefix's bin directory, from which the SDK bundled with this package cannot be found.
+  if (process.argv[1]) process.argv[1] = realpathSync(process.argv[1]);
   return run(action.args);
 }
 

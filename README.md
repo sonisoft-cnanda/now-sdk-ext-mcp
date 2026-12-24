@@ -49,7 +49,11 @@ npm run build
 >
 > Leaving `SN_CRED_STORE_DISABLE` unset or empty, or setting it to `0` or `false` (case-insensitive), selects the bundled store.
 
-The MCP package includes `nex-mcp-auth` for configuring its default credential store. Run it from a terminal:
+The MCP package includes `nex-mcp-auth` for configuring its default credential store.
+
+The store is encrypted with `systemd-creds`, which needs Linux with systemd 256 or later. **On macOS, Windows, older Linux releases and most containers, choose a backend first:** run `nex-mcp-auth backend --set file` to use a private but unencrypted file, or set `SN_CRED_STORE_DISABLE=1` in the MCP server environment to keep using the ServiceNow SDK store.
+
+Then add an alias from a terminal:
 
 ```bash
 npx --yes --package @sonisoft/now-sdk-ext-mcp nex-mcp-auth add dev12345 --alias dev --type oauth

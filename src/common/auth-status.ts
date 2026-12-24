@@ -19,15 +19,17 @@ export const nativeStoreSupported = typeof getClientCredentialAlias === "functio
 
 type PublicAlias = ReturnType<typeof publicAliasFields>;
 
+const chooseBackend = "On a host without systemd-creds, run nex-mcp-auth backend --set file to choose the " +
+  "unencrypted owner-only file backend, or set SN_CRED_STORE_DISABLE=1 to keep using the ServiceNow SDK store.";
+
 const vaultReadRemediation = {
-  STORE_UNAVAILABLE: "Run nex-mcp-auth backend to check local backend support. Verify that the server user " +
-    "can access the configured SN_CRED_STORE_PATH and its directory.",
+  STORE_UNAVAILABLE: "Verify that the server user can access the configured SN_CRED_STORE_PATH and its " +
+    "directory. " + chooseBackend,
   STORE_DECRYPT_FAILED: "Use the backend, host and user account that created the vault, or restore a backup " +
     "that this environment can decrypt.",
   STORE_CORRUPT: "Verify SN_CRED_STORE_PATH points to the intended vault. Recover a valid copy from backup " +
     "before attempting credential changes.",
-  PLAINTEXT_NOT_PERMITTED: "Run nex-mcp-auth backend to check local backend support. Restore access to " +
-    "the encrypted backend, or explicitly select file if you intend to use an unencrypted vault.",
+  PLAINTEXT_NOT_PERMITTED: "Restore access to the encrypted backend. " + chooseBackend,
 } as const;
 
 type VaultReadErrorCode = keyof typeof vaultReadRemediation;

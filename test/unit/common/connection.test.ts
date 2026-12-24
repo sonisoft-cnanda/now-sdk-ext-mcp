@@ -117,7 +117,7 @@ describe('getServiceNowInstance', () => {
     await expect(result).rejects.not.toThrow(/SN_CRED_STORE_ENABLE|nex-mcp-auth/)
   })
 
-  it.each(['NEX_AUTH_REAUTH_REQUIRED', 'NEX_AUTH_TEMPORARY', 'NEX_AUTH_STORE_UNAVAILABLE'])(
+  it.each(['NEX_AUTH_REAUTH_REQUIRED', 'NEX_AUTH_TEMPORARY'])(
     'passes credential lookup errors with code %s through unchanged',
     async (code) => {
       const error = Object.assign(new Error('core guidance'), { code })
@@ -126,6 +126,23 @@ describe('getServiceNowInstance', () => {
       await expect(getServiceNowInstance('lookup-failed')).rejects.toBe(error)
     }
   )
+
+  it('explains the changed default and the opt-out when the bundled store has no usable backend', async () => {
+    mockGetCredentials.mockRejectedValue(new SessionAuthError('NEX_AUTH_STORE_UNAVAILABLE', 'Upgrade to systemd >= 256.'))
+
+    await expect(getServiceNowInstance('no-backend')).rejects.toMatchObject({
+      code: 'NEX_AUTH_STORE_UNAVAILABLE',
+      remediation: expect.stringMatching(/^Upgrade to systemd >= 256\. .*SN_CRED_STORE_DISABLE=1.*nex-mcp-auth backend --set file/),
+    })
+  })
+
+  it('leaves an unavailable SDK store error unchanged', async () => {
+    process.env.SN_CRED_STORE_DISABLE = '1'
+    const error = new SessionAuthError('NEX_AUTH_STORE_UNAVAILABLE', 'core guidance')
+    mockGetCredentials.mockRejectedValue(error)
+
+    await expect(getServiceNowInstance('sdk-store-locked')).rejects.toBe(error)
+  })
 
   it('gives migration guidance if the alias disappears before a session renews', async () => {
     const error = Object.assign(new Error('core native guidance'), { code: 'NEX_AUTH_ALIAS_NOT_FOUND' })

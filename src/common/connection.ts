@@ -65,8 +65,15 @@ async function resolveMcpCredentials(alias: string) {
   try {
     return await core.resolveSessionCredentials(alias);
   } catch (error) {
-    if (!error || typeof error !== "object" || !("code" in error) ||
-        error.code !== "NEX_AUTH_ALIAS_NOT_FOUND") throw error;
+    if (!error || typeof error !== "object" || !("code" in error)) throw error;
+    if (error.code === "NEX_AUTH_STORE_UNAVAILABLE" && credentialStoreMode() === "sn-credstore") {
+      const cause = "remediation" in error && typeof error.remediation === "string" ? `${error.remediation} ` : "";
+      throw new core.SessionAuthError(error.code, `${cause}The MCP server now uses its bundled credential store by ` +
+        "default. To keep using the ServiceNow SDK store, set `SN_CRED_STORE_DISABLE=1` in the MCP server environment. " +
+        "To use the bundled store on a host without systemd-creds, run `nex-mcp-auth backend --set file` to choose the " +
+        "unencrypted owner-only file backend, then `nex-mcp-auth import --from now-sdk`.");
+    }
+    if (error.code !== "NEX_AUTH_ALIAS_NOT_FOUND") throw error;
 
     const guidance = credentialStoreMode() === "sdk"
       ? "Check the ServiceNow SDK store with `now-sdk auth --list` or add the alias with " +
