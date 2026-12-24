@@ -109,6 +109,14 @@ All tools at a glance:
 | `complete_update_set` | Complete a set after checking its capture count |
 | `move_update_set_capture` | Move one capture between sets of its application (verified) |
 | `export_update_set` | Export a set to an XML file (never returned to the model) |
+| `load_update_set_xml` / `retrieve_update_set` | Bring a set onto a target instance, from its XML file or from a source |
+| `preview_update_set` / `list_preview_problems` / `decide_preview_problem` | Preview it, and decide each problem |
+| `commit_update_sets` | Commit one or more previewed sets, in order |
+| `list_retrieved_update_sets` / `compare_update_sets` | Retrieved sets and what they hold / whether sets arrived on another instance |
+| `recapture_record` | Capture a record anew, in full, into the current set |
+| **Upgrades** | |
+| `list_skipped_updates` / `decide_skipped_update` | Customized files that upgrades skipped / keep or revert one |
+| `list_customizations` | Every customized file of an instance |
 | `inspect_update_set` | Inspect update set contents grouped by type |
 | `clone_update_set` | Clone an update set (lossy: drops application, action, table; not for promotion) |
 | `move_update_set_records` | Move records between update sets (unverified; prefer `move_update_set_capture`) |
@@ -940,6 +948,18 @@ query_update_records(table: "incident", query: "active=true^priority=5", data: {
 ```
 
 ---
+
+### Update Set Promotion and Upgrades
+
+`instance` is always the instance that is changed: the target.
+
+`load_update_set_xml` (or `retrieve_update_set`) → `preview_update_set` → `decide_preview_problem` for each problem → `commit_update_sets` → `compare_update_sets`
+
+- A commit applies everything the sets hold, scripts included, and overwrites what the target has. Without `confirm` the tool returns what it would apply and on which instance. Show the user that, and pass `confirm` only when they agree.
+- Each preview problem, and each skipped update, is the user's decision. Never decide them to get a set committed.
+- A large preview or commit can outlast the call. It then says OUTCOME UNKNOWN and carries on: look at `list_retrieved_update_sets`, and do not call it again to find out.
+- `load_update_set_xml` reads only `.xml` files, inside `NEX_EXPORT_DIR` when the server sets one.
+- `decide_skipped_update` with `revert` overwrites a customization, is captured in the current update set, and can be undone with `rollback_script_execution`.
 
 ### Record Recovery
 

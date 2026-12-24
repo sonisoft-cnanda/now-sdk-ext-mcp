@@ -3562,6 +3562,32 @@ No changes were made. Set confirm=true to execute the update.
 
 ---
 
+## Update set promotion
+
+`instance` is always the instance that is changed: the target.
+
+| Tool | Does | Needs |
+|------|------|-------|
+| `load_update_set_xml` | Load a set from an XML `file` on this machine (absolute path, `.xml`, inside `NEX_EXPORT_DIR` when set). Checked first, read back; a set that is there already is not loaded again. `dry_run` sends nothing. | write |
+| `retrieve_update_set` | Retrieve a complete set (`update_set`, its sys_id on the source) from a configured `source`. | write, role `sn_cicd.sys_ci_automation` |
+| `preview_update_set` | Preview a `set` and return its problems. Refused when problems were decided, unless `discard_decisions`. | write, the same role |
+| `list_preview_problems` | The problems of a `set`; `undecided_only`. | read |
+| `decide_preview_problem` | `accept` or `skip` one `problem`, with the instance's own form action. | execute, write |
+| `commit_update_sets` | Commit previewed `sets` in the given order. | write, the same role |
+| `list_retrieved_update_sets` | Retrieved sets (`state`, `limit`), what one `set` holds, or the `sources`. | read |
+| `compare_update_sets` | Whether the complete sets of `source_instance` arrived on `instance` (`since` or `sets`). | read, on both |
+| `recapture_record` | Capture a record (`table`, `sys_id`) anew into the current `update_set`, and check it. | execute, write |
+
+`decide_preview_problem` and `commit_update_sets` change nothing without `confirm`: they return a plan and the value to confirm it with, which names exactly that plan and instance. `preview_update_set`, `retrieve_update_set` and `commit_update_sets` are followed for 45 seconds. An operation that takes longer carries on; the result says that its outcome is unknown, and `list_retrieved_update_sets` shows the state.
+
+## Customizations and upgrades
+
+| Tool | Does | Needs |
+|------|------|-------|
+| `list_customizations` | Every customized file: `modified` ones changed something installed, `created` ones were made on the instance. `application`, `kind`, `since`, `limit`. | read |
+| `list_skipped_updates` | Customized files that upgrades skipped and nobody reviewed; with `finding`, what a revert of it would change. | read |
+| `decide_skipped_update` | `retain` marks a `finding` as reviewed; `revert` goes back to the installed version. Returns a plan without `confirm`. | write, and execute to revert |
+
 ## Record recovery
 
 | Tool | Does | Needs |

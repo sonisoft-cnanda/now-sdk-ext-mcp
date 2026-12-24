@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
@@ -6,55 +5,22 @@ import {
   RecordHistoryReader,
   RecordVersionManager,
   ReferenceFinder,
-  isPolicyRefusal,
   type DeletedRecordAuditEntry,
-  type PayloadRecordChange,
-  type RecordVersion,
   type RelatedUndeletePlan,
   type RevertPlan,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
-import { scriptStopResult } from "../common/script-run-text.js";
+import { changeFailure, changeLines, changeTime, confirmParam, failure, mismatch, refused, tokenOf, versionLine } from "../common/plan-confirm.js";
 import { instanceParam } from "./working-set.js";
 
 const tableParam = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "a table name").describe("The record's table, for example incident.");
 const sysIdParam = z.string().regex(/^[0-9a-f]{32}$/, "a 32-character sys_id").describe("The record's sys_id.");
 const sinceParam = z.string().max(30).optional().describe('Only since then: "30m", "2h", "7d", or a UTC date "2026-05-01", optionally with a time "2026-05-01 10:00:00".');
 const limitParam = (max: number) => z.number().int().min(1).max(max).default(20).describe(`How many to return, 1 to ${max}.`);
-const confirmParam = (what: string) => z.string().regex(/^[0-9a-f]{16}$/).optional().describe(`To ${what}: the confirm value this tool returned with the plan. Without it nothing is changed.`);
 
-/**
- * Many MCP clients give up after 60 seconds, and then the outcome of a change is lost. So planning and changing share this
- * budget, which leaves time to confirm a cancel (15 seconds) and to read the result back.
- */
-const CHANGE_MS = 35_000;
-const MIN_CHANGE_MS = 5_000;
 const SEARCH_MS = 45_000;
-
-const failure = (lines: string[]) => ({ ...text(lines), isError: true });
-const codeOf = (error: unknown): unknown => (error as { code?: unknown } | null)?.code;
-const refused = (tool: string, error: unknown): string =>
-  `Error (${tool}): ${isPolicyRefusal(error) ? "refused by policy: " : ""}${cleanMessage(error instanceof Error ? error.message : String(error))}`;
-/** What is left of the budget for the change itself. */
-function changeTime(started: number): number {
-  const left = CHANGE_MS - (Date.now() - started);
-  if (left < MIN_CHANGE_MS) throw new Error("Planning took so long that the outcome of the change might be lost. Nothing was changed; try again when the instance is less busy.");
-  return left;
-}
-/** Names exactly the plan that was shown: when anything in it is different, it does not match. */
-const tokenOf = (plan: unknown): string => createHash("sha256").update(JSON.stringify(plan)).digest("hex").slice(0, 16);
-const mismatch = "Nothing was changed: confirm does not match, so what would change is not what was shown. Show the user this plan again. ";
-
-/** A failed change. One whose outcome is not known says so in words of its own, whatever the message was cut to. */
-function changeFailure(tool: string, error: unknown, look: string) {
-  const advice = `OUTCOME UNKNOWN: it may have been applied. Do not call this again; ${look}`;
-  const stopped = scriptStopResult(error, ".");
-  if (stopped) return failure([stopped.content[0].text, advice]);
-  const unknown = codeOf(error) === "NEX_ROLLBACK_OUTCOME_UNKNOWN" || (error as { reason?: unknown } | null)?.reason === "outcome_unknown";
-  return failure([refused(tool, error), ...(unknown ? [advice] : [])]);
-}
 
 export function registerListDeletedRecordsTool(server: McpServer): void {
   server.registerTool(
@@ -196,20 +162,6 @@ export function registerFindRecordReferencesTool(server: McpServer): void {
       }
     }
   );
-}
-
-const versionLine = (v: RecordVersion): string =>
-  `${v.number || "-"}. ${clean(v.createdOn)} by ${clean(v.createdBy)}, ${clean(v.state)}, from ${clean(v.source.name || v.source.table)}${v.revertedFrom ? `, reverted from ${v.revertedFrom}` : ""} (${v.sysId})`;
-
-function changeLines(changes: PayloadRecordChange[]): string[] {
-  return changes.flatMap((c) => [
-    `${c.status}: ${clean(c.table)} ${c.sysId} "${clean(c.label)}"`,
-    ...c.fields.flatMap((f) => {
-      if (f.status !== "changed") return [`  ${f.field}: only in the ${f.status === "added" ? "second" : "first"}: ${f.after ?? f.before ?? ""}`];
-      if (f.lines) return [`  ${f.field}:`, ...f.lines.changes.map((l) => `    ${l.op}${l.line} ${l.text}`)];
-      return [`  ${f.field}: ${f.before ?? ""} -> ${f.after ?? ""}`];
-    }),
-  ]);
 }
 
 export function registerListRecordVersionsTool(server: McpServer): void {
