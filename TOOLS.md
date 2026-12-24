@@ -4029,6 +4029,17 @@ Send a message to a paused execution waiting in a Wait For Message step, which r
 
 ---
 
+## Knowledge article states
+
+An article's state changes the way the buttons on its form change it: the platform's own check, then its own method, so the knowledge base's publish and retire flows, approvals and versioning apply. `create_kb_article` only creates drafts, and `create_kb_article` and `update_kb_article` refuse `workflow_state` (also inside `additional_fields`).
+
+| Tool | Does | Needs |
+|------|------|-------|
+| `publish_kb_article` | Publish a draft (`sys_id`: a sys_id or an article number). Where the base requires approval the article goes to review and the result says it is **not** published yet. `preview` shows whether it is possible and which process would run. | execute, write |
+| `change_kb_article_state` | `action`: `retire` (optional `replacement`), `republish`, `recall` or `checkout`, for an `article` (sys_id or number); `preview`. | execute, write |
+
+The result gives the state before and after, read back. Refused, unchanged and failed changes are tool errors. Neither tool is retried after a transport error.
+
 ## Browser sessions (Playwright)
 
 A verified browser session for an alias, as `nex auth browser-session` mints it, for driving the UI with Playwright: core logs in with the alias's stored credential, proves the cookies authenticate without the OAuth token, and the server writes them as a Playwright storage state.

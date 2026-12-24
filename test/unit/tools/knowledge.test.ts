@@ -18,7 +18,9 @@ const mockListArticles = jest.fn<(...args: any[]) => Promise<any>>()
 const mockGetArticle = jest.fn<(...args: any[]) => Promise<any>>()
 const mockCreateArticle = jest.fn<(...args: any[]) => Promise<any>>()
 const mockUpdateArticle = jest.fn<(...args: any[]) => Promise<any>>()
-const mockPublishArticle = jest.fn<(...args: any[]) => Promise<any>>()
+const mockRunLifecycle = jest.fn<(...args: any[]) => Promise<any>>()
+const mockPreviewLifecycle = jest.fn<(...args: any[]) => Promise<any>>()
+class PolicyRefusal extends Error {}
 
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   KnowledgeManager: jest.fn().mockImplementation(() => ({
@@ -30,8 +32,11 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
     getArticle: mockGetArticle,
     createArticle: mockCreateArticle,
     updateArticle: mockUpdateArticle,
-    publishArticle: mockPublishArticle,
+    runLifecycle: mockRunLifecycle,
+    previewLifecycle: mockPreviewLifecycle,
   })),
+  isPolicyRefusal: (e: unknown) => e instanceof PolicyRefusal,
+  redactMessage: (m: string) => m,
 }))
 
 const {
@@ -44,6 +49,7 @@ const {
   registerCreateKbArticleTool,
   registerUpdateKbArticleTool,
   registerPublishKbArticleTool,
+  registerChangeKbArticleStateTool,
 } = await import('../../../src/tools/knowledge.js')
 
 // Helper to set up server + client for a specific tool
@@ -421,7 +427,7 @@ describe('create_kb_article tool', () => {
         knowledge_base_sys_id: 'kb1',
         text: '<p>body</p>',
         category_sys_id: 'cat1',
-        workflow_state: 'published',
+        workflow_state: 'draft',
       },
     })
 
@@ -431,7 +437,6 @@ describe('create_kb_article tool', () => {
         knowledgeBaseSysId: 'kb1',
         text: '<p>body</p>',
         categorySysId: 'cat1',
-        workflowState: 'published',
       })
     )
   })
@@ -489,55 +494,95 @@ describe('update_kb_article tool', () => {
 })
 
 // ============================================================
-// publish_kb_article
+// workflow_state, publish_kb_article, change_kb_article_state
 // ============================================================
 
-describe('publish_kb_article tool', () => {
-  let server: McpServer, client: Client
+const ART = 'a'.repeat(32), REP = 'c'.repeat(32)
+const snap = (state: string, sysId = ART) => ({ sysId, number: 'KB0010001', version: '1.0', state, latest: true })
+const outcome = (action: string, from: string, status: string, ok: boolean, extra: object = {}) =>
+  ({ action, user: 'admin', article: snap(from), allowed: true, refusal: null, status, ok, after: null, ...extra })
 
+describe('article state tools', () => {
+  let server: McpServer, client: Client
   beforeEach(async () => {
-    ({ server, client } = await setupTool(registerPublishKbArticleTool))
+    ({ server, client } = await setupTool((s) => {
+      for (const register of [registerCreateKbArticleTool, registerUpdateKbArticleTool, registerPublishKbArticleTool, registerChangeKbArticleStateTool]) register(s)
+    }))
   })
   afterEach(async () => { await client.close(); await server.close() })
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r: any = await client.callTool({ name, arguments: args })
+    return { text: r.content[0].text as string, isError: r.isError === true }
+  }
 
-  it('should be listed as a registered tool', async () => {
-    const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name)).toContain('publish_kb_article')
+  it.each([
+    ['create_kb_article', { short_description: 'x', knowledge_base_sys_id: 'kb1', additional_fields: { workflow_state: 'published' } }],
+    ['update_kb_article', { sys_id: ART, workflow_state: 'published' }],
+    ['update_kb_article', { sys_id: ART, additional_fields: { workflow_state: 'published' } }],
+  ])('%s refuses to set workflow_state before connecting: %j', async (tool, args) => {
+    const r = await call(tool, args)
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('publish_kb_article')
+    expect(r.text).toContain('Nothing was sent')
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
   })
 
-  it('should require sys_id', async () => {
-    const { tools } = await client.listTools()
-    const tool = tools.find((t) => t.name === 'publish_kb_article')!
-    expect(tool.inputSchema.required).toContain('sys_id')
+  it('create_kb_article rejects workflow_state published in its schema', async () => {
+    expect((await call('create_kb_article', { short_description: 'x', knowledge_base_sys_id: 'kb1', workflow_state: 'published' })).isError).toBe(true)
+    expect(mockCreateArticle).not.toHaveBeenCalled()
   })
 
-  it('should publish an article and return success', async () => {
-    mockPublishArticle.mockResolvedValue({
-      sys_id: 'art1',
-      number: 'KB0010001',
-      short_description: 'Password Reset',
-      workflow_state: 'published',
-    })
-
-    const result = await client.callTool({
-      name: 'publish_kb_article',
-      arguments: { sys_id: 'art1' },
-    })
-
-    expect(result.isError).toBeFalsy()
-    const text = (result.content as any[])[0].text
-    expect(text).toContain('Password Reset')
-    expect(text).toContain('published successfully')
-    expect(text).toContain('KB0010001')
+  it('publish reports the state read back, once and without a retry', async () => {
+    mockRunLifecycle.mockResolvedValue(outcome('publish', 'draft', 'published', true, { after: snap('published'), process: { type: 'flow', name: 'Instant Publish' } }))
+    const r = await call('publish_kb_article', { sys_id: ART })
+    expect(r.isError).toBe(false)
+    expect(r.text).toContain('"draft" -> "published" (read back)')
+    expect(r.text).toContain('Process: flow "Instant Publish"')
+    expect(mockRunLifecycle).toHaveBeenCalledWith('publish', ART, {})
+    expect((mockWithConnectionRetry.mock.calls[0] as any[])[2]).toEqual({ retry: false })
   })
 
-  it('should return isError on failure', async () => {
-    mockPublishArticle.mockRejectedValue(new Error('Permission denied'))
-    const result = await client.callTool({
-      name: 'publish_kb_article',
-      arguments: { sys_id: 'art1' },
-    })
-    expect(result.isError).toBe(true)
-    expect((result.content as any[])[0].text).toContain('Permission denied')
+  it('publish into review is a success that says it is not published', async () => {
+    mockRunLifecycle.mockResolvedValue(outcome('publish', 'draft', 'in_review', true, { after: snap('review') }))
+    const r = await call('publish_kb_article', { sys_id: 'KB0010001' })
+    expect(r.isError).toBe(false)
+    expect(r.text).toContain('NOT published yet')
+  })
+
+  it('a refusal, an unchanged article and a platform error are tool errors', async () => {
+    mockRunLifecycle.mockResolvedValue(outcome('publish', 'published', 'refused', false, { allowed: false, refusal: { code: 'wrong_state', message: 'must be draft' } }))
+    expect(await call('publish_kb_article', { sys_id: ART })).toMatchObject({ isError: true, text: expect.stringContaining('Refused: wrong_state: must be draft') })
+    mockRunLifecycle.mockResolvedValue(outcome('publish', 'draft', 'unchanged', false, { after: snap('draft') }))
+    expect(await call('publish_kb_article', { sys_id: ART })).toMatchObject({ isError: true, text: expect.stringContaining('state did not change') })
+    mockRunLifecycle.mockResolvedValue(outcome('publish', 'draft', 'failed', false, { error: 'boom', after: snap('draft') }))
+    expect(await call('publish_kb_article', { sys_id: ART })).toMatchObject({ isError: true, text: expect.stringContaining('Platform error: boom') })
+  })
+
+  it('preview runs only the check, even when the action is not possible', async () => {
+    mockPreviewLifecycle.mockResolvedValue({ action: 'retire', user: 'admin', article: snap('draft'), allowed: false, refusal: { code: 'wrong_state', message: 'x' } })
+    const r = await call('change_kb_article_state', { action: 'retire', article: ART, preview: true })
+    expect(r.isError).toBe(false)
+    expect(r.text).toContain('retire is NOT possible. Nothing was changed.')
+    expect(mockRunLifecycle).not.toHaveBeenCalled()
+  })
+
+  it('change_kb_article_state passes a replacement for retire only, and names a new version', async () => {
+    mockRunLifecycle.mockResolvedValue(outcome('retire', 'published', 'pending_retirement', true, { after: snap('pending_retirement') }))
+    expect((await call('change_kb_article_state', { action: 'retire', article: ART, replacement: REP })).text).toContain('NOT retired yet')
+    expect(mockRunLifecycle).toHaveBeenCalledWith('retire', ART, { replacement: REP })
+    mockRunLifecycle.mockClear()
+    expect((await call('change_kb_article_state', { action: 'recall', article: ART, replacement: REP })).isError).toBe(true)
+    expect(mockRunLifecycle).not.toHaveBeenCalled()
+    mockRunLifecycle.mockResolvedValue(outcome('checkout', 'published', 'checked_out', true, { after: snap('published'), newVersion: snap('draft', REP) }))
+    expect((await call('change_kb_article_state', { action: 'checkout', article: 'KB0010001' })).text).toContain(`New draft version: ${REP}`)
+  })
+
+  it('rejects a query in the article id, and reports policy refusals and unknown outcomes', async () => {
+    expect((await call('publish_kb_article', { sys_id: 'KB1^ORactive=true' })).isError).toBe(true)
+    expect(mockWithConnectionRetry).not.toHaveBeenCalled()
+    mockRunLifecycle.mockRejectedValue(new PolicyRefusal('needs execute'))
+    expect((await call('publish_kb_article', { sys_id: ART })).text).toBe('Error (publish_kb_article): refused by policy: needs execute')
+    mockRunLifecycle.mockRejectedValue(new Error('outcome is unknown'))
+    expect((await call('publish_kb_article', { sys_id: ART })).text).toContain('read it with get_kb_article before trying again')
   })
 })

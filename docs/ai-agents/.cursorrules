@@ -185,7 +185,8 @@ Always run `query_update_records` and `query_delete_records` with `confirm: fals
 | `list_kb_articles` | List articles | `knowledge_base_sys_id`, `workflow_state` |
 | `get_kb_article` | Full content | `sys_id` |
 | `create_kb_article` | Create (draft) | `short_description`, `knowledge_base_sys_id`, `text` |
-| `publish_kb_article` | Publish article | `sys_id` |
+| `publish_kb_article` | Publish through the base's flow; may end in review, not published | `sys_id`, `preview` |
+| `change_kb_article_state` | Retire, republish, recall, check out | `action`, `article` |
 
 ### Health, CMDB, Workflow, XML
 
