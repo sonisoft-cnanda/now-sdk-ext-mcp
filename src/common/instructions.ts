@@ -18,7 +18,7 @@ interface Line {
 }
 
 const LINES: Line[] = [
-  { task: "Where am I, and may I change things", tools: ["describe_instance"], note: "call it before any change: the change lands in the current application and update set" },
+  { task: "Where am I, and may I change things", tools: ["describe_instance"], note: "call it before any change" },
   { task: "Everything on a table (columns, rules, ACLs, form)", tools: ["describe_table"] },
   { task: "A table's name from its label", tools: ["lookup_table"] },
   { task: "One column, its choices", tools: ["explain_field", "lookup_columns"] },
@@ -32,19 +32,22 @@ const LINES: Line[] = [
   { task: "Access controls", tools: ["list_acls", "create_acl"] },
   { task: "Flow Designer: read or change a flow", tools: ["get_flow_definition", "create_flow", "update_flow", "publish_flow"] },
   { task: "Run or test a flow", tools: ["test_flow_with_record", "test_flow", "execute_flow"] },
-  { task: "Why did a flow fail, or not run", tools: ["explain_flow_run", "list_flow_executions", "get_flow_health"] },
+  { task: "Why a flow run failed (context id)", tools: ["get_flow_execution_report"] },
+  { task: "A flow's runs; why it did not run for a record", tools: ["list_flow_executions", "explain_flow_run"] },
   { task: "Logs", tools: ["query_syslog"] },
+  { task: "Move an update set to another instance", tools: ["retrieve_update_set", "load_update_set_xml", "preview_update_set", "commit_update_sets"] },
+  { task: "After an upgrade", tools: ["list_skipped_updates"] },
   { task: "Undo: deleted record, changed customization, script run", tools: ["restore_deleted_record", "revert_record_version", "rollback_script_execution"] },
   { task: "What uses a record", tools: ["find_record_references"] },
   { task: "Tests", tools: ["find_atf_tests", "run_atf_test"] },
-  { task: "Anything no other tool does", tools: ["execute_script"], note: "last resort: it runs with the user's full rights" },
+  { task: "Anything no other tool does", tools: ["execute_script"], note: "last resort" },
 ];
 
 /** The instructions for a session with these tools. */
 export function serverInstructions(tools: Iterable<string>): string {
   const have = new Set(tools);
   const lines = [
-    "Tools for live ServiceNow instances. Pass `instance` (a stored alias) when the user names an instance; otherwise the server's default is used.",
+    "Tools for live ServiceNow instances. Pass `instance` (a stored alias) when the user names one; the default is used otherwise.",
     "",
     "Start from the task:",
   ];

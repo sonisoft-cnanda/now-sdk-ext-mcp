@@ -335,6 +335,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "and sending flow messages, which need execute), and the app repo.",
         tools: [
             ...LOOKUP_TOOLS,
+            "list_record_versions",
+            "revert_record_version",
             "describe_table",
             "discover_table_schema",
             "discover_table_behavior",

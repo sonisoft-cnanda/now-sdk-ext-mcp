@@ -1,4 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
+import fs from 'node:fs';
+import path from 'node:path';
 import { MAX_CHARS, serverInstructions } from '../../../src/common/instructions.js';
 import { resolveToolPackage } from '../../../src/common/tool-packages.js';
 import { TOOL_PACKAGES } from '../../../src/config/tool-packages.js';
@@ -23,8 +25,16 @@ describe('server instructions', () => {
   it('every tool they can name exists', () => {
     const everything = named(serverInstructions(allToolNames()));
     expect(everything.length).toBeGreaterThan(35);
+    // A name in the table that no tool has would be dropped without a word: it is looked for in the source.
+    const source = fs.readFileSync(path.join(process.cwd(), 'src/common/instructions.ts'), 'utf8');
+    const written = [...source.matchAll(/tools: \[([^\]]+)\]/g)].flatMap(match => named(match[1]));
+    const known = new Set(allToolNames());
+    expect(written.filter(name => !known.has(name))).toEqual([]);
   });
 });
+
+/** Left out on purpose: undoing a revert runs a script on the instance, which a change manager's session does not get. */
+const WITHHELD = new Set(['change_manager: revert_record_version points at rollback_script_execution']);
 
 describe('a role package has the tools its own tools point at', () => {
   const all = allToolNames();
@@ -36,7 +46,8 @@ describe('a role package has the tools its own tools point at', () => {
     const have = new Set([...listed.map(tool => tool.name), ...ALWAYS]);
     const missing = listed.flatMap(tool => all
       .filter(other => !have.has(other) && new RegExp(`\\b${other}\\b`).test((tool.description ?? '') + JSON.stringify(tool.inputSchema)))
-      .map(other => `${tool.name} points at ${other}`));
+      .map(other => `${tool.name} points at ${other}`))
+      .filter(gap => !WITHHELD.has(`${name}: ${gap}`));
     await client.close();
     await server.close();
     expect(missing).toEqual([]);
