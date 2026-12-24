@@ -46,8 +46,10 @@ export function scriptOutcome(result: ScriptOutcome, extra: string[] = []) {
 /**
  * The tool result for a script that was stopped by its timeout, or undefined when `error` is something else. One that
  * completed before the cancel took effect is an ordinary result: it ran, and must not look like something to repeat.
+ *
+ * @param afterCancel How the sentence about a cancelled script goes on
  */
-export function scriptStopResult(error: unknown) {
+export function scriptStopResult(error: unknown, afterCancel = ", so check the records before running it again.") {
   const stopped = error as { code?: unknown; timeoutMs?: number; cancel?: { status?: string; message?: string }; result?: ScriptOutcome } | null;
   if (stopped?.code !== SCRIPT_STOPPED_CODE) return undefined;
   const status = stopped.cancel?.status ?? "failed";
@@ -57,7 +59,7 @@ export function scriptStopResult(error: unknown) {
   }
   const known =
     status === "cancelled"
-      ? "The instance cancelled it. What it wrote before that stays, so check the records before running it again."
+      ? `The instance cancelled it. What it wrote before that stays${afterCancel}`
       : `It may STILL BE RUNNING (${cleanMessage(stopped.cancel?.message ?? "")}). Do not run it again: look for it with list_transactions, ` +
         "and stop it with kill_transaction if the user agrees.";
   return { ...text([`The script did not finish in ${seconds} seconds (cancel: ${clean(status)}). ${known}`]), isError: true };

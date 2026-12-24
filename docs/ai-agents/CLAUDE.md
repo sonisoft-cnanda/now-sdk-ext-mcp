@@ -87,7 +87,12 @@ All tools at a glance:
 | `batch_create_records` | Create multiple records with cross-references via saveAs |
 | `batch_update_records` | Update multiple records across tables |
 | `query_update_records` | Find-and-update records matching a query (dry-run by default) |
-| `query_delete_records` | Find-and-delete records matching a query (dry-run by default) |
+| `query_delete_records` | Find-and-delete records matching a query (dry-run by default; `preview_cascade` shows what else goes) |
+| **Record Recovery** | |
+| `find_record_references` | What refers to a record, before you delete or retire it |
+| `list_deleted_records` / `restore_deleted_record` | Deleted records / restore one, optionally with what its delete took with it |
+| `list_record_versions` / `revert_record_version` | A customization's versions and what changed / go back to one |
+| `get_record_history` | A record's field changes, or its comments and work notes |
 | **Attachments** | |
 | `list_attachments` | List attachments on a record |
 | `get_attachment_info` | Get metadata for a specific attachment |
@@ -918,7 +923,8 @@ Find records matching a query and update/delete them. **Dry-run by default** —
 | `query` | string | yes | — | Encoded query |
 | `data` | object | yes (update only) | — | Fields to set |
 | `confirm` | boolean | no | `false` | `true` to execute, `false` for dry-run |
-| `limit` | number | no | — | Max records |
+| `limit` | number | no | `200` | Max records |
+| `preview_cascade` | boolean | no (delete only) | `false` | In a dry run, also show what the delete takes with it |
 
 > **Safety**: Always run with `confirm: false` first to preview affected records, then set `confirm: true`.
 
@@ -931,6 +937,21 @@ query_update_records(table: "incident", query: "active=true^priority=5", data: {
 ```
 
 ---
+
+### Record Recovery
+
+All take `instance`, `table` (the record's own class: `incident`, not `task`) and `sys_id`.
+
+| Tool | Other parameters | Notes |
+|------|------------------|-------|
+| `find_record_references` | `where`: `data` or `configuration`; `scripts`; `limit` | Up to 45 seconds. `PARTIAL`: tell the user that something was not searched |
+| `list_deleted_records` | `deleted_by`, `since`, `limit`; `table` optional, no `sys_id` | An empty list proves nothing |
+| `restore_deleted_record` | `with_related`, `confirm` | Changes records. `with_related` only when the delete recorded its cascade |
+| `list_record_versions` | `compare`: a version number; `limit` | Version 1 is the newest |
+| `revert_record_version` | `version`, `confirm` | Captured in the current update set; `rollback_script_execution` undoes it |
+| `get_record_history` | `field`, `since`, `limit`, `journal` | `journal: true` returns comments and work notes |
+
+`restore_deleted_record` and `revert_record_version` return a plan with a `confirm` value. Show the user the plan and pass the value back only when they agree. If an outcome is unknown, look at the record; do not call the tool again to find out.
 
 ### Attachments
 
