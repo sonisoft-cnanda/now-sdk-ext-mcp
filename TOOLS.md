@@ -100,6 +100,18 @@ The script runs server-side with full GlideSystem API access (`GlideRecord`, `Gl
 | `script` | string | **Yes** | — | The JavaScript code to execute. Use `gs.print()` to output results. |
 | `scope` | string | No | `"global"` | The application scope to execute in: `"global"`, the scope of an application developed on the instance (a `sys_app`, e.g. `"x_myapp_custom"`), or a scope sys_id. Installed store apps (`sys_store_app`) are rejected before the script is sent, with a message saying what the scope is and what to do instead. |
 | `params` | object | No | — | Key-value pairs for parameter substitution. Occurrences of `{paramName}` in the script are replaced with the corresponding value. |
+| `record_for_rollback` | boolean | No | `false` | Record what the script changes so the run can be undone. |
+| `timeout_seconds` | number | No | none | 1–14400. Cancel the script on the instance after this long. What it wrote before stays. |
+
+The result is the script's output as plain lines, then its execution id. A script that fails, does not compile or is ended by the platform is a tool error with its output; what it wrote before that stays. The call is **not retried** after a connection error, because the script may have run. When a stopped script may still be running, or had already completed, the result says so.
+
+### Undoing a run, and stored fix scripts
+
+| Tool | Does | Needs |
+|------|------|-------|
+| `preview_script_rollback` | What undoing a recorded run (`execution_id`) would revert, by table and operation, and the script. | read |
+| `rollback_script_execution` | Undo it with the platform's own rollback (`execution_id`, `confirm` = `execution_id`): inserts are deleted, updates restored, deleted records brought back with their sys_id. Records changed since by anything else are left as they are. Needs the admin role. An unknown outcome names the record to check; never call it again to find out. | write |
+| `run_fix_script` | Show a stored fix script (`identifier`: sys_id or exact name); with the `confirm` value that returned, run it unchanged in its own scope with its own rollback setting. An edited script needs a new `confirm`. Cancelled on the instance at `timeout_seconds` (default 40). | execute, write |
 
 ### Example Usage
 

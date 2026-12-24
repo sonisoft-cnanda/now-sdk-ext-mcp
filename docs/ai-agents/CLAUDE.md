@@ -45,6 +45,8 @@ All tools at a glance:
 | `list_plugins` | List platform plugins with active status |
 | **Script Execution** | |
 | `execute_script` | Execute JavaScript via Scripts - Background (full GlideSystem API) |
+| `preview_script_rollback` / `rollback_script_execution` | What undoing a recorded run would revert / undo it |
+| `run_fix_script` | Show, and with `confirm` run, a stored fix script |
 | **Code & Scripts** | |
 | `code_search` | Search for code across the instance (business rules, script includes, etc.) |
 | `list_code_search_groups` | List available code search groups |
@@ -323,12 +325,12 @@ var content = sa.getContent('sys_attachment', attachment_sys_id);
 // execute_script with scope: "x_acme_my_app" runs in that app's context
 ```
 
-**Parameter substitution** — The `execute_script` tool supports a `params` object. Reference params in your script with `${key}`:
+**Parameter substitution** — The `execute_script` tool supports a `params` object. Reference params in your script with `{key}`:
 
 ```javascript
 // Tool call: execute_script({ script: "...", params: { table: "incident", field: "priority", value: "1" } })
-var gr = new GlideRecord('${table}');
-gr.addQuery('${field}', '${value}');
+var gr = new GlideRecord('{table}');
+gr.addQuery('{field}', '{value}');
 gr.query();
 gs.print('Count: ' + gr.getRowCount());
 ```
@@ -657,9 +659,13 @@ Execute JavaScript on the instance via Scripts - Background. Full GlideSystem AP
 | `instance` | string | no | env var | Auth alias |
 | `script` | string | yes | — | JavaScript code to execute |
 | `scope` | string | no | `"global"` | Application scope |
-| `params` | object | no | — | Key-value pairs for `${key}` substitution |
+| `params` | object | no | — | Key-value pairs for `{key}` substitution |
+| `record_for_rollback` | boolean | no | `false` | Record what the script changes so the run can be undone |
+| `timeout_seconds` | number | no | none | Cancel the script on the instance after this long |
 
 > **Warning**: This executes code directly on the instance. Prefer read-only operations unless modification is explicitly intended.
+
+For a script that changes records, set `record_for_rollback: true` and keep the execution id from the result. To undo it, call `preview_script_rollback`, show the user what would be reverted, and call `rollback_script_execution` when they agree. `execute_script` is not retried after a connection error: the script may have run, so check before running it again. If a result says a script may still be running, do not run it again.
 
 ```
 # Count active incidents
@@ -667,7 +673,7 @@ execute_script(script: "var gr = new GlideRecord('incident'); gr.addQuery('activ
 
 # With parameter substitution
 execute_script(
-  script: "var gr = new GlideRecord('${table}'); gr.addQuery('active', true); gr.query(); gs.print(gr.getRowCount());",
+  script: "var gr = new GlideRecord('{table}'); gr.addQuery('active', true); gr.query(); gs.print(gr.getRowCount());",
   params: { table: "incident" }
 )
 
@@ -1392,7 +1398,7 @@ Step 4: Test with execute_script
 | Explain a field | `explain_field` | `table`, `field` |
 | Find a table | `lookup_table` | `search_term` |
 | Find an application | `lookup_app` | `search_term`, `type` |
-| Run a script | `execute_script` | `script`, `scope`, `params` |
+| Run a script | `execute_script` | `script`, `scope`, `params`, `record_for_rollback`, `timeout_seconds` |
 | Test a flow (draft) | `test_flow` | `flow_id`, `output_map` |
 | Run a published flow | `execute_flow` | `scoped_name`, `inputs`, `mode` |
 | Check flow result | `get_flow_execution_details` | `context_id` |
