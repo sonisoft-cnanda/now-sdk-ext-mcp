@@ -192,6 +192,16 @@ describe('commit_update_sets', () => {
     connect.mockImplementation(async (_a, op) => op({ credential: undefined }))
     expect(await call('commit_update_sets', { sets: ['Sprint'] })).toMatchObject({ isError: true, text: expect.stringContaining('cannot name it') })
   })
+  it('commits nothing that is not ready, whatever the confirm value', async () => {
+    manager.listProblems.mockResolvedValue(found(problem()))
+    const { tokenOf } = await import('../../../src/common/plan-confirm.js')
+    const plans = [{ contents: contents(), problems: [problem()], undecided: 1 }]
+    const r = await call('commit_update_sets', { sets: ['Sprint'], confirm: tokenOf({ credential: { instanceUrl: 'https://test.example' } } as never, plans) })
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('Nothing was changed.')
+    expect(r.text).not.toContain('confirm does not match')
+    expect(manager.commit).not.toHaveBeenCalled()
+  })
   it('gives no confirm value for a set that is not ready', async () => {
     manager.listProblems.mockResolvedValue(found(problem()))
     const r = await call('commit_update_sets', { sets: ['Sprint'] })
@@ -217,6 +227,15 @@ describe('compare_update_sets and recapture_record', () => {
     expect([source.alias, target.alias]).toEqual(['dev', 'test'])
     for (const part of ['1 different, 1 unknown', 'sys_x.value', 'Could not read it', 'As captured.']) expect(r.text).toContain(part)
     expect((await call('compare_update_sets', { source_instance: 'dev', instance: 'test', since: '7d', sets: [SET] })).isError).toBe(true)
+  })
+  it('a recapture that outlasts the call is unknown and must not be repeated', async () => {
+    working.recaptureRecord.mockReturnValue(new Promise(() => undefined))
+    const timeout = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => { if (ms === 45_000) queueMicrotask(callback); return 0 }) as never)
+    try {
+      const r = await call('recapture_record', { table: 'sys_script', sys_id: PROBLEM, update_set: SET })
+      expect(r).toMatchObject({ isError: true, text: expect.stringMatching(/did not end in 45 seconds[^]*OUTCOME UNKNOWN.*Do not call this again; look at the update set/) })
+      expect(r.text).not.toContain('before retrying')
+    } finally { timeout.mockRestore() }
   })
   it('recaptures, and explains a refusal', async () => {
     working.recaptureRecord.mockResolvedValue({ capture: RUN, name: 'n', updateSet: { name: 'Mine' }, fields: 9 })

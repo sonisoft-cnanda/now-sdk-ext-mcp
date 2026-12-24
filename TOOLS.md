@@ -3578,7 +3578,7 @@ No changes were made. Set confirm=true to execute the update.
 | `compare_update_sets` | Whether the complete sets of `source_instance` arrived on `instance` (`since` or `sets`). | read, on both |
 | `recapture_record` | Capture a record (`table`, `sys_id`) anew into the current `update_set`, and check it. | execute, write |
 
-`decide_preview_problem` and `commit_update_sets` change nothing without `confirm`: they return a plan and the value to confirm it with, which names exactly that plan and instance. `preview_update_set`, `retrieve_update_set` and `commit_update_sets` are followed for 45 seconds. An operation that takes longer carries on; the result says that its outcome is unknown, and `list_retrieved_update_sets` shows the state.
+`decide_preview_problem` and `commit_update_sets` change nothing without `confirm`: they return a plan and the value to confirm it with, which names exactly that plan and instance. `load_update_set_xml`, `retrieve_update_set`, `preview_update_set`, `commit_update_sets` and `recapture_record` are followed for 45 seconds. An operation that takes longer carries on; the result says that its outcome is unknown, and `list_retrieved_update_sets` shows the state.
 
 ## Customizations and upgrades
 

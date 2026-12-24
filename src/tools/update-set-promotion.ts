@@ -119,7 +119,7 @@ export function registerLoadUpdateSetXmlTool(server: McpServer): void {
         "call; look at list_retrieved_update_sets before loading it again.",
       inputSchema: {
         instance: instanceParam,
-        file: z.string().min(1).describe("Absolute path of the .xml file (inside NEX_EXPORT_DIR when the server sets one)."),
+        file: z.string().min(1).describe("Absolute path of the .xml file, which the user named or export_update_set wrote (inside NEX_EXPORT_DIR when the server sets one)."),
         dry_run: z.boolean().default(false).describe("Only check the file and say what it holds. Nothing is sent."),
       },
     },
@@ -153,8 +153,8 @@ async function readExport(file: string): Promise<string> {
   if (root !== undefined) {
     const directory = isAbsolute(root) ? await realpath(root).catch(() => undefined) : undefined;
     if (!directory) throw refuse("The server's NEX_EXPORT_DIR is not an absolute, existing directory, so no file can be read. Tell the user.");
-    const within = path === undefined ? ".." : relative(directory, path);
-    if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) throw refuse("The file does not exist inside NEX_EXPORT_DIR.");
+    const inside = path === undefined ? ".." : relative(directory, path);
+    if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) throw refuse("The file does not exist inside NEX_EXPORT_DIR.");
   }
   const info = path === undefined ? undefined : await stat(path).catch(() => undefined);
   if (!path || extname(path).toLowerCase() !== ".xml" || !info?.isFile()) throw refuse("There is no such .xml file.");
@@ -326,7 +326,7 @@ export function registerCommitUpdateSetsTool(server: McpServer): void {
         const lines = [
           `On ${clean(out.host)}, in this order:`,
           ...out.plans.flatMap((p) => [setLine(p.contents.set), `  ${contentsLine(p.contents)}`]),
-          confirm ? mismatch.trim() : "Nothing was changed.",
+          confirm && confirm !== out.token ? mismatch.trim() : "Nothing was changed.",
           open || waiting.length
             ? `It cannot be committed yet: ${[...(open ? [`${open} undecided problem(s)`] : []), ...waiting.map((p) => `"${clean(p.contents.set.name)}" is ${clean(p.contents.set.state)}`)].join(", ")}.`
             : `To commit, pass the same sets and confirm: "${out.token}".`,
@@ -403,7 +403,9 @@ export function registerRecaptureRecordTool(server: McpServer): void {
         const r = await withConnectionRetry(instance, (sn) => within(FOLLOW_MS, new WorkingSetManager(sn).recaptureRecord({ table, sysId: sys_id, updateSet: update_set })), NO_RETRY);
         return text([`Captured ${clean(r.name)} in ${clean(r.updateSet.name)} (${r.capture}); ${r.fields} fields match the record.`]);
       } catch (error) {
-        return workingSetErrorText("recapture_record", error);
+        // A refusal has its own advice; without an answer the capture may still be written.
+        if ((error as { reason?: unknown } | null)?.reason !== "outcome_unknown") return workingSetErrorText("recapture_record", error);
+        return changeFailure("recapture_record", error, "look at the update set with inspect_update_set first.");
       }
     }
   );
