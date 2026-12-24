@@ -14,7 +14,7 @@ const help = `Usage: nex-mcp-auth <command>
   backend [--json | --set file|systemd-creds]
   doctor [--json]
 
-Run add in a terminal for browser OAuth or a hidden password prompt.
+Run add in a terminal. OAuth prints a sign-in URL and asks for the code shown afterwards; basic asks for a password.
 For a piped basic password, specify --alias, --type basic, --username, and --password-stdin.
 Delete removes one alias from the bundled store and requires terminal confirmation or --yes.
 Set SN_AUTH_ALIAS in the MCP server environment to select an alias by default.
@@ -138,7 +138,11 @@ async function main(args: string[]): Promise<number> {
   }
   // sn-credstore looks for the SDK's keyring module next to the launcher. A global install starts through a symlink
   // in the prefix's bin directory, from which the SDK bundled with this package cannot be found.
-  if (process.argv[1]) process.argv[1] = realpathSync(process.argv[1]);
+  try {
+    process.argv[1] = realpathSync(process.argv[1]);
+  } catch {
+    // Started without the file extension: keep the launcher as it is.
+  }
   return run(action.args);
 }
 

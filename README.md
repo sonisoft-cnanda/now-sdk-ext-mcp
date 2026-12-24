@@ -60,7 +60,7 @@ npx --yes --package @sonisoft/now-sdk-ext-mcp nex-mcp-auth add dev12345 --alias 
 npx --yes --package @sonisoft/now-sdk-ext-mcp nex-mcp-auth list
 ```
 
-OAuth opens a browser. Use `--type basic` for a hidden password prompt. To reuse aliases already configured with the ServiceNow SDK, run `nex-mcp-auth import --from now-sdk` from a session that can read the SDK's store. Use `--from keyring` for SDK 4.13 and earlier. Use the same `npx` prefix for each `nex-mcp-auth` command. A global install exposes `nex-mcp-auth` directly. A source build exposes it as `node dist/auth.js`.
+OAuth prints a sign-in URL to open in a browser and asks for the code ServiceNow shows afterwards. Use `--type basic` for a hidden password prompt. To reuse aliases already configured with the ServiceNow SDK, run `nex-mcp-auth import --from now-sdk` from a session that can read the SDK's store. Use `--from keyring` for SDK 4.13 and earlier. Use the same `npx` prefix for each `nex-mcp-auth` command. A global install exposes `nex-mcp-auth` directly. A source build exposes it as `node dist/auth.js`.
 
 Run `nex-mcp-auth doctor` with the same environment as the server to see which credential source MCP will use and whether the bundled packages support native authentication. Use `--json` for machine-readable output. Run `nex-mcp-auth delete <alias>` to delete one alias from the bundled store. Confirm the prompt or pass `--yes` for noninteractive use.
 
@@ -70,7 +70,7 @@ Set `SN_AUTH_ALIAS` in the MCP client config to use an alias by default, or pass
 
 ### Headless OAuth with a user alias
 
-Sign in once with `nex-mcp-auth add <instance> --alias dev --type oauth` from a browser-capable session, or import an existing regular `now-sdk` OAuth alias with `nex-mcp-auth import --from now-sdk`. Import from a session that can read the SDK store. For SDK 4.13 and earlier, use `--from keyring`.
+Sign in once with `nex-mcp-auth add <instance> --alias dev --type oauth` from a terminal, opening the printed URL in any browser, or import an existing regular `now-sdk` OAuth alias with `nex-mcp-auth import --from now-sdk`. Import from a session that can read the SDK store. For SDK 4.13 and earlier, use `--from keyring`.
 
 Launch the MCP server with `SN_AUTH_ALIAS=dev` and the same native backend and vault path used during setup. Set `SN_CRED_STORE` and `SN_CRED_STORE_PATH` explicitly if the headless process has a different home or XDG configuration. The MCP process needs a persistent, writable vault and containing directory so it can save rotated tokens. `systemd-creds` requires a compatible host and the same user identity. You can explicitly select `file` for a private, unencrypted vault on a host or container without `systemd-creds`.
 
