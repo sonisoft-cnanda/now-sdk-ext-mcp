@@ -31,6 +31,7 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
 }))
 
 const tools = await import('../../../src/tools/flow-action-design.js')
+const { redactStructured } = await import('../../../src/common/structured-redaction.js')
 const { TOOL_ANNOTATIONS, annotationsFor } = await import('../../../src/common/annotations.js')
 
 const A = 'a'.repeat(32), SET = 'c'.repeat(32), CTX = 'e'.repeat(32)
@@ -263,6 +264,16 @@ describe('structured credential redaction', () => {
     const inputs = (fenced(text) as any).steps[0].extended_inputs.map((i: any) => i.value)
     expect(inputs).toEqual(['name=Bob^user_password=[redacted]^city=Rome', 'user_password={{action.pin}}^name=Al', 'name=user_password^city=Rome'])
     expect(text).toContain('Do not pass this document back to update_flow_action')
+  })
+
+  it.each([
+    ['password=pw-SYNTH^name=Bob', 'password=[redacted]^name=Bob'], ['token=tok-SYNTH', 'token=[redacted]'],
+    ['api_key=ak-SYNTH^url=https://x', 'api_key=[redacted]^url=https://x'], ['name=Al^password={{action.pin}}^city=Rome', 'name=Al^password={{action.pin}}^city=Rome'],
+    ['password=[redacted]^name=Bob', 'password=[redacted]^name=Bob'], ['password=^name=Bob', 'password=^name=Bob'],
+    ['password=a-SYNTH^user_password=b-SYNTH', 'password=[redacted]^user_password=[redacted]'],
+    ['see token: tk-SYNTH here', 'see token: [redacted] here'], ['priority=1^short_description=hello', 'priority=1^short_description=hello'],
+  ])('redacts the string %s without damaging the text around it', (value, expected) => {
+    expect(redactStructured({ value }).value).toEqual({ value: expected })
   })
 
   it('get_flow_action_definition masks a value beside a credential name, keeps the document parseable, and says not to pass it back as-is', async () => {

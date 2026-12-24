@@ -60,10 +60,21 @@ const MAP_FIELD = /(^|\^)([A-Za-z_][A-Za-z0-9_.]*)=((?:[^^]|\^\^)*)/g;
 /** A value that is exactly one data pill refers to a value and is not one. */
 const SINGLE_PILL = /^\{\{[^{}]+\}\}$/;
 
-function redactFieldMap(text: string): string {
-  return text.replace(MAP_FIELD, (match: string, lead: string, field: string, value: string) =>
-    value && isCredentialName(field.split(".").pop()!) && !SINGLE_PILL.test(value.trim()) ? `${lead}${field}=${REDACTED}` : match
-  );
+/**
+ * Redact one string. Each credential field of an encoded field map is handled here (masked, or kept when it is empty
+ * or only a pill) and never reaches `redactMessage`, which would match `password=[redacted]` or `password={{pill}}` again and
+ * leave a stray bracket; the text between those fields does.
+ */
+function redactText(text: string): string {
+  let out = "";
+  let from = 0;
+  for (const match of text.matchAll(MAP_FIELD)) {
+    const [whole, lead, field, value] = match;
+    if (!isCredentialName(field.split(".").pop()!)) continue;
+    out += redactMessage(text.slice(from, match.index)) + `${lead}${field}=${!value || SINGLE_PILL.test(value.trim()) ? value : REDACTED}`;
+    from = match.index + whole.length;
+  }
+  return out + redactMessage(text.slice(from));
 }
 
 export function isCredentialName(name: string): boolean {
@@ -86,7 +97,7 @@ export function redactStructured<T = unknown>(value: T): Redacted<T> {
   };
   const walk = (node: unknown, depth: number): unknown => {
     if (typeof node === "string") {
-      const out = redactMessage(redactFieldMap(node));
+      const out = redactText(node);
       if (out !== node) redacted++;
       return out;
     }
