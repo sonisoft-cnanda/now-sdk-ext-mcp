@@ -74,8 +74,8 @@ describe('rollback_script_execution', () => {
     expect((connect.mock.calls[0] as any[])[2]).toEqual({ retry: false })
   })
   it('passes on an unknown outcome and a policy refusal', async () => {
-    manager.runRollback.mockRejectedValue(new Error('Lost. Check sys_rollback_context x; do not run it again before you have.'))
-    expect(await call('rollback_script_execution', { execution_id: RUN, confirm: RUN })).toMatchObject({ isError: true, text: expect.stringContaining('do not run it again') })
+    manager.runRollback.mockRejectedValue(Object.assign(new Error('Lost. '.repeat(200)), { code: 'NEX_ROLLBACK_OUTCOME_UNKNOWN' }))
+    expect(await call('rollback_script_execution', { execution_id: RUN, confirm: RUN })).toMatchObject({ isError: true, text: expect.stringContaining('OUTCOME UNKNOWN') })
     manager.runRollback.mockRejectedValue(new PolicyRefusal('needs write'))
     expect((await call('rollback_script_execution', { execution_id: RUN, confirm: RUN })).text).toContain('refused by policy: needs write')
   })
@@ -85,25 +85,41 @@ describe('run_fix_script', () => {
   it('without confirm returns the plan and the value to confirm with', async () => {
     const r = await call('run_fix_script', { identifier: 'Backfill' })
     expect(r.isError).toBe(false)
-    expect(r.text).toContain(`pass confirm: "${FIX}"`)
+    expect(r.text).toMatch(/pass confirm: "[0-9a-f]{16}"\. It would be cancelled after 40 seconds/)
     expect(r.text).toContain('gs.print(1);')
     expect(runner.run).not.toHaveBeenCalled()
   })
-  it('a confirm for another record runs nothing', async () => {
-    expect(await call('run_fix_script', { identifier: 'Backfill', confirm: RUN })).toMatchObject({ isError: true, text: expect.stringContaining('Nothing ran') })
+  const token = async () => /pass confirm: "([0-9a-f]{16})"/.exec((await call('run_fix_script', { identifier: 'Backfill' })).text)![1]
+  it.each([['script', 'gs.print(2);'], ['scope', 'x_app'], ['recordForRollback', false]])('a confirm runs nothing once the %s has changed', async (field, value) => {
+    const confirm = await token()
+    runner.plan.mockResolvedValue({ ...fix, [field]: value })
+    const r = await call('run_fix_script', { identifier: 'Backfill', confirm })
+    expect(r).toMatchObject({ isError: true, text: expect.stringContaining('may have been edited since it was shown') })
     expect(runner.run).not.toHaveBeenCalled()
   })
-  it('runs with core\'s default timeout, once, and says how to undo it', async () => {
-    const r = await call('run_fix_script', { identifier: 'Backfill', confirm: FIX })
+  it('the sys_id is not a confirm', async () => {
+    expect((await call('run_fix_script', { identifier: 'Backfill', confirm: FIX })).isError).toBe(true)
+    expect(runner.run).not.toHaveBeenCalled()
+  })
+  it('runs the script that was shown, once, under a client timeout by default, and says how to undo it', async () => {
+    const confirm = await token()
+    connect.mockClear()
+    const r = await call('run_fix_script', { identifier: 'Backfill', confirm })
     expect(r.text).toMatch(/^done\n/)
     expect(r.text).toContain('Recorded for rollback')
-    expect(runner.run).toHaveBeenCalledWith(fix, {})
+    expect(runner.run).toHaveBeenCalledWith(fix, { timeoutMs: 40_000 })
     expect((connect.mock.calls[0] as any[])[2]).toEqual({ retry: false })
-    await call('run_fix_script', { identifier: 'Backfill', confirm: FIX, timeout_seconds: 30 })
-    expect(runner.run).toHaveBeenLastCalledWith(fix, { timeoutMs: 30_000 })
+    await call('run_fix_script', { identifier: 'Backfill', confirm, timeout_seconds: 120 })
+    expect(runner.run).toHaveBeenLastCalledWith(fix, { timeoutMs: 120_000 })
+  })
+  it('one that completed after the timeout is not an error', async () => {
+    const confirm = await token()
+    runner.run.mockRejectedValue(Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 40000, cancel: { status: 'finished', message: 'm' },
+      result: { output: ['late'], executionHistoryId: RUN, rollbackRequested: true, platformError: null, cancelledByPlatform: false } }))
+    expect(await call('run_fix_script', { identifier: 'Backfill', confirm })).toMatchObject({ isError: false, text: expect.stringContaining('do not run it again') })
   })
   it('a stopped script that may still run says so', async () => {
     runner.run.mockRejectedValue(Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 240000, cancel: { status: 'not_confirmed', message: 'm' } }))
-    expect(await call('run_fix_script', { identifier: 'Backfill', confirm: FIX })).toMatchObject({ isError: true, text: expect.stringContaining('STILL BE RUNNING') })
+    expect(await call('run_fix_script', { identifier: 'Backfill', confirm: await token() })).toMatchObject({ isError: true, text: expect.stringContaining('STILL BE RUNNING') })
   })
 })

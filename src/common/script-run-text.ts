@@ -25,11 +25,16 @@ interface ScriptOutcome {
   cancelledByPlatform: boolean;
 }
 
-/** A finished run: its output first, then what a caller needs to undo it. A failed script is a tool error. */
-export function scriptOutcome(result: ScriptOutcome) {
+/**
+ * A finished run: its output first, then what a caller needs to undo it. A failed script is a tool error.
+ *
+ * @param extra Lines for the caller, before the execution id
+ */
+export function scriptOutcome(result: ScriptOutcome, extra: string[] = []) {
   const output = result.output.join("\n");
   const failed = result.platformError !== null || result.cancelledByPlatform;
   const notes = [
+    ...extra,
     ...(result.platformError ? ["The script failed (its error is in the output). What it wrote before that stays."] : []),
     ...(result.cancelledByPlatform ? ["The platform ended the script before it finished. What it wrote before that stays."] : []),
     ...(result.executionHistoryId ? [`Execution id: ${result.executionHistoryId}`] : []),
@@ -38,19 +43,22 @@ export function scriptOutcome(result: ScriptOutcome) {
   return { ...text([output.trim() ? output : "(Script produced no output)", ...(notes.length ? ["", ...notes] : [])]), ...(failed ? { isError: true } : {}) };
 }
 
-/** What is known about a stopped script, or undefined when `error` is something else. */
-export function scriptStopText(error: unknown): string | undefined {
-  const stopped = error as { code?: unknown; timeoutMs?: number; cancel?: { status?: string; message?: string }; result?: { output?: string[] } } | null;
+/**
+ * The tool result for a script that was stopped by its timeout, or undefined when `error` is something else. One that
+ * completed before the cancel took effect is an ordinary result: it ran, and must not look like something to repeat.
+ */
+export function scriptStopResult(error: unknown) {
+  const stopped = error as { code?: unknown; timeoutMs?: number; cancel?: { status?: string; message?: string }; result?: ScriptOutcome } | null;
   if (stopped?.code !== SCRIPT_STOPPED_CODE) return undefined;
   const status = stopped.cancel?.status ?? "failed";
-  const known: Record<string, string> = {
-    cancelled: "The instance cancelled it. What it wrote before that stays.",
-    finished: `It finished before it could be cancelled. Its output:\n${(stopped.result?.output ?? []).join("\n") || "(none)"}`,
-  };
-  return (
-    `The script did not finish in ${(stopped.timeoutMs ?? 0) / 1000} seconds (cancel: ${clean(status)}). ` +
-    (known[status] ??
-      `It may STILL BE RUNNING (${cleanMessage(stopped.cancel?.message ?? "")}). Do not run it again: look for it with list_transactions, ` +
-        "and stop it with kill_transaction if the user agrees.")
-  );
+  const seconds = (stopped.timeoutMs ?? 0) / 1000;
+  if (status === "finished" && stopped.result) {
+    return scriptOutcome(stopped.result, [`It took longer than ${seconds} seconds but completed before it could be cancelled. It ran: do not run it again.`]);
+  }
+  const known =
+    status === "cancelled"
+      ? "The instance cancelled it. What it wrote before that stays, so check the records before running it again."
+      : `It may STILL BE RUNNING (${cleanMessage(stopped.cancel?.message ?? "")}). Do not run it again: look for it with list_transactions, ` +
+        "and stop it with kill_transaction if the user agrees.";
+  return { ...text([`The script did not finish in ${seconds} seconds (cancel: ${clean(status)}). ${known}`]), isError: true };
 }

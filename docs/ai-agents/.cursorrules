@@ -50,7 +50,7 @@ Most query tools accept a `query` parameter using ServiceNow encoded query forma
 
 Full GlideSystem API: GlideRecord, GlideAggregate, GlideDateTime, gs.print(), etc. Output via `gs.print()`.
 
-Parameter substitution: use `${key}` in script, pass `params: { key: "value" }`.
+Parameter substitution: use `{key}` in script, pass `params: { key: "value" }`.
 
 ### Flow Designer (11 tools)
 

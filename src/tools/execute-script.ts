@@ -3,7 +3,7 @@ import { z } from "zod";
 import { BackgroundScriptExecutor } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-import { scriptOutcome, scriptStopText, timeoutParam } from "../common/script-run-text.js";
+import { scriptOutcome, scriptStopResult, timeoutParam } from "../common/script-run-text.js";
 
 /** The `code` core puts on ScriptScopeError. */
 const SCRIPT_SCOPE_ERROR_CODE = "NEX_SCRIPT_SCOPE_UNAVAILABLE";
@@ -117,14 +117,10 @@ export function registerExecuteScriptTool(server: McpServer): void {
           { retry: false }
         );
 
-        if (!result.output.some((line) => line.trim())) {
-          const outcome = scriptOutcome(result);
-          if (!("isError" in outcome)) {
-            outcome.content[0].text += "\nIf you expected output, use gs.info(), or in global gs.print() (it prints nothing in a scoped app).";
-          }
-          return outcome;
-        }
-        return scriptOutcome(result);
+        const silent = !result.platformError && !result.cancelledByPlatform && !result.output.some((line) => line.trim());
+        return scriptOutcome(result, silent
+          ? ["If you expected output, use gs.info(), or in global gs.print() (it prints nothing in a scoped app)."]
+          : []);
       } catch (error) {
         const message =
           error instanceof Error ? error.message : String(error);
@@ -135,14 +131,15 @@ export function registerExecuteScriptTool(server: McpServer): void {
         // without that export cannot break this module at load.
         const isScopeError =
           (error as { code?: unknown } | null)?.code === SCRIPT_SCOPE_ERROR_CODE;
-        const stopped = scriptStopText(error);
+        const stopped = scriptStopResult(error);
+        if (stopped) return stopped;
         return {
           content: [
             {
               type: "text" as const,
               text: isScopeError
                 ? `Script not run. ${message}`
-                : (stopped ?? `Error executing script: ${message}`),
+                : `Error executing script: ${message}`,
             },
           ],
           isError: true,

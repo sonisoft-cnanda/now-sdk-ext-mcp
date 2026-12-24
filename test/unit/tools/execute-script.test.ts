@@ -230,10 +230,22 @@ describe('execute_script tool', () => {
       expect(await call()).toMatchObject({ isError: true, text: expect.stringContaining('ended the script') })
     })
 
+    it('a script that completed before the cancel is an ordinary result that says it ran', async () => {
+      const result = ran(['late'], { executionHistoryId: 'a'.repeat(32), rollbackRequested: true })
+      const error = Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 5000, cancel: { status: 'finished', message: 'm' }, result })
+      mockExecuteScript.mockRejectedValue(error)
+      const r = await call({ timeout_seconds: 5 })
+      expect(r.isError).toBe(false)
+      expect(r.text).toMatch(/^late\n[^]*It ran: do not run it again\.\nExecution id: a{32}\nRecorded for rollback/)
+      expect(r.text).not.toContain('did not finish')
+      error.result = ran([], { platformError: 'Script execution error: boom' })
+      expect((await call({ timeout_seconds: 5 })).isError).toBe(true)
+    })
+
     it.each([
-      ['cancelled', /The instance cancelled it/, false], ['finished', /Its output:\nlate/, false], ['not_confirmed', /STILL BE RUNNING/, true], ['failed', /STILL BE RUNNING/, true],
+      ['cancelled', /The instance cancelled it/, false], ['not_confirmed', /STILL BE RUNNING/, true], ['failed', /STILL BE RUNNING/, true],
     ])('a stop that is %s says what is known', async (status, message, running) => {
-      mockExecuteScript.mockRejectedValue(Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 5000, cancel: { status, message: 'm' }, result: { output: ['late'] } }))
+      mockExecuteScript.mockRejectedValue(Object.assign(new Error('x'), { code: 'NEX_SCRIPT_STOPPED', timeoutMs: 5000, cancel: { status, message: 'm' } }))
       const r = await call({ timeout_seconds: 5 })
       expect(r.isError).toBe(true)
       expect(r.text).toMatch(message as RegExp)

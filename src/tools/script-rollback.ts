@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FixScriptRunner, ScriptRollbackManager, isPolicyRefusal, type ScriptRollbackPlan } from "@sonisoft/now-sdk-ext-core";
+import { FixScriptRunner, ScriptRollbackManager, isPolicyRefusal, type FixScriptPlan, type ScriptRollbackPlan } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
-import { scriptOutcome, scriptStopText, timeoutParam } from "../common/script-run-text.js";
+import { scriptOutcome, scriptStopResult, timeoutParam } from "../common/script-run-text.js";
 import { instanceParam } from "./working-set.js";
 
 const executionParam = z
@@ -22,6 +23,13 @@ function planLines(plan: ScriptRollbackPlan): string[] {
 const failure = (lines: string[]) => ({ ...text(lines), isError: true });
 const messageOf = (error: unknown): string => cleanMessage(error instanceof Error ? error.message : String(error));
 const refused = (tool: string, error: unknown): string => `Error (${tool}): ${isPolicyRefusal(error) ? "refused by policy: " : ""}${messageOf(error)}`;
+
+/** Names exactly what was shown: a fix script edited afterwards, or never shown, does not match. */
+const planToken = (plan: FixScriptPlan): string =>
+  createHash("sha256").update(JSON.stringify([plan.sysId, plan.scope, plan.recordForRollback, plan.script])).digest("hex").slice(0, 16);
+
+/** Under the 60-second request timeout many MCP clients use, with room for the cancel to be confirmed. */
+const FIX_SCRIPT_SECONDS = 40;
 
 export function registerPreviewScriptRollbackTool(server: McpServer): void {
   server.registerTool(
@@ -79,7 +87,11 @@ export function registerRollbackScriptExecutionTool(server: McpServer): void {
         );
         return text(["Rolled back; read back as rolled_back.", ...planLines(result), "Records changed since by anything else were left as they are."]);
       } catch (error) {
-        return failure([refused("rollback_script_execution", error)]);
+        const unknown = (error as { code?: unknown } | null)?.code === "NEX_ROLLBACK_OUTCOME_UNKNOWN";
+        return failure([
+          refused("rollback_script_execution", error),
+          ...(unknown ? ["OUTCOME UNKNOWN: it may have been rolled back. Do not call this again; read the record named above."] : []),
+        ]);
       }
     }
   );
@@ -94,13 +106,14 @@ export function registerRunFixScriptTool(server: McpServer): void {
       description:
         "Run a stored fix script (sys_script_fix) now, unchanged, in its own scope and with its own \"Record for rollback\" setting. " +
         "Without confirm it only returns the script and how it would run. No fix script log is written, and customizations it makes are " +
-        "captured in the user's current update set. A fix that needs more than about four minutes belongs in the platform's Run Fix Script.\n\n" +
+        "captured in the user's current update set. It is cancelled on the instance at timeout_seconds. A fix that needs more than about " +
+        "four minutes belongs in the platform's Run Fix Script.\n\n" +
         "IMPORTANT: the script changes data for real. Show the user the plan first and run it only when they agree.",
       inputSchema: {
         instance: instanceParam,
         identifier: z.string().min(1).max(200).describe("The fix script's sys_id or exact name."),
-        confirm: z.string().regex(/^[0-9a-f]{32}$/).optional().describe("To run it: the sys_id the plan showed. Without it nothing runs."),
-        timeout_seconds: timeoutParam("Default 240."),
+        confirm: z.string().regex(/^[0-9a-f]{16}$/).optional().describe("To run it: the confirm value the plan returned, which names the script as it was shown. Without it nothing runs."),
+        timeout_seconds: timeoutParam(`Default ${FIX_SCRIPT_SECONDS}. Pass more only when the script needs it and your client waits that long.`),
       },
     },
     async ({ instance, identifier, confirm, timeout_seconds }) => {
@@ -110,8 +123,8 @@ export function registerRunFixScriptTool(server: McpServer): void {
           async (sn) => {
             const runner = new FixScriptRunner(sn);
             const plan = await runner.plan(identifier);
-            if (confirm !== plan.sysId) return { plan };
-            return { plan, result: await runner.run(plan, { ...(timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {}) }) };
+            if (confirm !== planToken(plan)) return { plan };
+            return { plan, result: await runner.run(plan, { timeoutMs: (timeout_seconds ?? FIX_SCRIPT_SECONDS) * 1000 }) };
           },
           { retry: false }
         );
@@ -120,14 +133,15 @@ export function registerRunFixScriptTool(server: McpServer): void {
           const lines = [
             `Fix script "${clean(plan.name)}" (${clean(plan.sysId)}), scope ${clean(plan.scope)}, updated ${clean(plan.updatedOn)} UTC.`,
             `Record for rollback: ${plan.recordForRollback ? "yes" : "no, so a run could not be undone"}.`,
-            confirm ? "Nothing ran: confirm does not match its sys_id." : `Nothing ran. To run it, pass confirm: "${clean(plan.sysId)}".`,
+            (confirm ? "Nothing ran: confirm does not match this script, which may have been edited since it was shown. Show it to the user again. " : "Nothing ran. ") +
+              `To run it, pass confirm: "${planToken(plan)}". It would be cancelled after ${timeout_seconds ?? FIX_SCRIPT_SECONDS} seconds.`,
             dataBlock(plan.script, "Fix script", "read sys_script_fix"),
           ];
           return confirm ? failure(lines) : text(lines);
         }
-        return scriptOutcome({ ...out.result, rollbackRequested: plan.recordForRollback });
+        return scriptOutcome({ ...out.result, rollbackRequested: plan.recordForRollback }, out.result.warnings);
       } catch (error) {
-        return failure([scriptStopText(error) ?? refused("run_fix_script", error)]);
+        return scriptStopResult(error) ?? failure([refused("run_fix_script", error)]);
       }
     }
   );

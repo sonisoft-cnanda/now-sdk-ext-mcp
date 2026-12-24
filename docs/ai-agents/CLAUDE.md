@@ -1398,7 +1398,7 @@ Step 4: Test with execute_script
 | Explain a field | `explain_field` | `table`, `field` |
 | Find a table | `lookup_table` | `search_term` |
 | Find an application | `lookup_app` | `search_term`, `type` |
-| Run a script | `execute_script` | `script`, `scope`, `params` |
+| Run a script | `execute_script` | `script`, `scope`, `params`, `record_for_rollback`, `timeout_seconds` |
 | Test a flow (draft) | `test_flow` | `flow_id`, `output_map` |
 | Run a published flow | `execute_flow` | `scoped_name`, `inputs`, `mode` |
 | Check flow result | `get_flow_execution_details` | `context_id` |
