@@ -8,6 +8,11 @@ jest.unstable_mockModule('@servicenow/sdk-cli/dist/auth/index.js', () => ({
 // Mock the core library
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   resolveSessionCredentials: async (alias: string) => (await import('@servicenow/sdk-cli/dist/auth/index.js')).getCredentials(alias),
+  SessionAuthError: class extends Error {
+    constructor(readonly code: string, readonly remediation: string) {
+      super(remediation)
+    }
+  },
   ServiceNowInstance: jest.fn().mockImplementation((settings: any) => ({
     getHost: () => settings?.credential?.instanceUrl ?? 'https://test.service-now.com',
     getUserName: () => settings?.credential?.username ?? 'test-user',
@@ -28,7 +33,7 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
 
 // Dynamic imports after mocks are set up (required for ESM)
 const { getCredentials } = await import('@servicenow/sdk-cli/dist/auth/index.js')
-const { ServiceNowInstance } = await import('@sonisoft/now-sdk-ext-core')
+const { ServiceNowInstance, SessionAuthError } = await import('@sonisoft/now-sdk-ext-core')
 const { getServiceNowInstance, withConnectionRetry, clearInstance } = await import('../../../src/common/connection.js')
 
 const mockGetCredentials = getCredentials as jest.MockedFunction<typeof getCredentials>
@@ -42,6 +47,8 @@ describe('getServiceNowInstance', () => {
     // keyed by alias, so fresh mocks give fresh behavior
     process.env = { ...originalEnv }
     delete process.env.SN_AUTH_ALIAS
+    delete process.env.SN_CRED_STORE_DISABLE
+    delete process.env.SN_CRED_STORE_ENABLE
   })
 
   afterEach(() => {
@@ -84,12 +91,73 @@ describe('getServiceNowInstance', () => {
     expect(mockGetCredentials).not.toHaveBeenCalled()
   })
 
-  it('should throw when credentials are not found for the alias', async () => {
-    mockGetCredentials.mockResolvedValue(null)
+  it('preserves the missing-alias code and gives native setup and upgrade guidance', async () => {
+    mockGetCredentials.mockRejectedValue(Object.assign(new Error('core native guidance'), {
+      code: 'NEX_AUTH_ALIAS_NOT_FOUND',
+    }))
 
-    await expect(getServiceNowInstance('bad-alias')).rejects.toThrow(
-      'No credentials found for auth alias "bad-alias"'
-    )
+    await expect(getServiceNowInstance('bad-native-alias')).rejects.toMatchObject({
+      code: 'NEX_AUTH_ALIAS_NOT_FOUND',
+      message: expect.stringMatching(/"bad-native-alias".*nex-mcp-auth add.*nex-mcp-auth import --from now-sdk.*SN_CRED_STORE_DISABLE=1/),
+    })
+  })
+
+  it('preserves the missing-alias code and gives SDK guidance when disable overrides enable', async () => {
+    process.env.SN_CRED_STORE_DISABLE = '1'
+    process.env.SN_CRED_STORE_ENABLE = '1'
+    mockGetCredentials.mockRejectedValue(Object.assign(new Error('Set SN_CRED_STORE_ENABLE=1'), {
+      code: 'NEX_AUTH_ALIAS_NOT_FOUND',
+    }))
+
+    const result = getServiceNowInstance('bad-sdk-alias')
+    await expect(result).rejects.toMatchObject({
+      code: 'NEX_AUTH_ALIAS_NOT_FOUND',
+      message: expect.stringMatching(/"bad-sdk-alias".*now-sdk auth --list.*now-sdk auth --add/),
+    })
+    await expect(result).rejects.not.toThrow(/SN_CRED_STORE_ENABLE|nex-mcp-auth/)
+  })
+
+  it.each(['NEX_AUTH_REAUTH_REQUIRED', 'NEX_AUTH_TEMPORARY'])(
+    'passes credential lookup errors with code %s through unchanged',
+    async (code) => {
+      const error = Object.assign(new Error('core guidance'), { code })
+      mockGetCredentials.mockRejectedValue(error)
+
+      await expect(getServiceNowInstance('lookup-failed')).rejects.toBe(error)
+    }
+  )
+
+  it('explains the changed default and the opt-out when the bundled store has no usable backend', async () => {
+    mockGetCredentials.mockRejectedValue(new SessionAuthError('NEX_AUTH_STORE_UNAVAILABLE', 'Upgrade to systemd >= 256.'))
+
+    await expect(getServiceNowInstance('no-backend')).rejects.toMatchObject({
+      code: 'NEX_AUTH_STORE_UNAVAILABLE',
+      remediation: expect.stringMatching(/^Upgrade to systemd >= 256\. .*SN_CRED_STORE_DISABLE=1.*nex-mcp-auth backend --set file/),
+    })
+  })
+
+  it('leaves an unavailable SDK store error unchanged', async () => {
+    process.env.SN_CRED_STORE_DISABLE = '1'
+    const error = new SessionAuthError('NEX_AUTH_STORE_UNAVAILABLE', 'core guidance')
+    mockGetCredentials.mockRejectedValue(error)
+
+    await expect(getServiceNowInstance('sdk-store-locked')).rejects.toBe(error)
+  })
+
+  it('gives migration guidance if the alias disappears before a session renews', async () => {
+    const error = Object.assign(new Error('core native guidance'), { code: 'NEX_AUTH_ALIAS_NOT_FOUND' })
+    mockGetCredentials.mockResolvedValueOnce({
+      type: 'basic', username: 'fixture-user', password: 'fabricated', instanceUrl: 'https://fixture.invalid',
+    }).mockRejectedValueOnce(error)
+
+    await getServiceNowInstance('removed-before-renewal')
+    const settings = jest.mocked(ServiceNowInstance).mock.calls[0]![0]
+    const renewal = settings.credentialProvider!()
+    await expect(renewal).rejects.toBeInstanceOf(SessionAuthError)
+    await expect(renewal).rejects.toMatchObject({
+      code: 'NEX_AUTH_ALIAS_NOT_FOUND',
+      remediation: expect.stringContaining('nex-mcp-auth import --from now-sdk'),
+    })
   })
 
   it('should cache instances per alias', async () => {

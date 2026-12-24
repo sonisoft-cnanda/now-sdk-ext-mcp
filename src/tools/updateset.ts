@@ -25,7 +25,7 @@ export function registerGetCurrentUpdateSetTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
@@ -102,7 +102,7 @@ export function registerListUpdateSetsTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
@@ -205,7 +205,7 @@ export function registerCreateUpdateSetTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
@@ -290,7 +290,7 @@ export function registerSetCurrentUpdateSetTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
@@ -357,7 +357,7 @@ export function registerInspectUpdateSetTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
@@ -443,7 +443,7 @@ export function registerCloneUpdateSetTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
@@ -512,7 +512,7 @@ export function registerMoveUpdateSetRecordsTool(server: McpServer): void {
           .optional()
           .describe(
             "The ServiceNow instance auth alias to connect to. " +
-            "This is the alias configured via `snc configure` (e.g., " +
+            "Find configured aliases with `get_auth_status` (e.g., " +
             '"myinstance", "prod", "test"). The user will typically refer to ' +
             "this by name when saying things like \"on my myinstance instance\". " +
             "If not provided, falls back to the SN_AUTH_ALIAS environment variable."

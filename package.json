@@ -23,7 +23,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "now-sdk-ext-mcp": "./dist/index.js"
+    "now-sdk-ext-mcp": "./dist/index.js",
+    "nex-mcp-auth": "./dist/auth.js"
   },
   "files": [
     "dist"
@@ -44,10 +45,10 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",
-    "@servicenow/sdk": "4.14.4",
-    "@servicenow/sdk-cli": "4.14.4",
+    "@servicenow/sdk": "4.15.0",
+    "@servicenow/sdk-cli": "4.15.0",
     "@servicenow/sdk-cli-core": "3.0.3",
-    "@servicenow/sdk-core": "4.14.4",
+    "@servicenow/sdk-core": "4.15.0",
     "@sonisoft/now-sdk-ext-core": "^6.29.2",
     "@sonisoft/sn-credstore": "1.7.0",
     "zod": "^3.23.8"

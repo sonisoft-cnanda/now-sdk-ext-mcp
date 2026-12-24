@@ -16,8 +16,11 @@
 # Every tool accepts an optional "instance" parameter (the auth alias)
 # If omitted, the SN_AUTH_ALIAS environment variable is used
 
-# Auth aliases are configured via the ServiceNow SDK CLI:
-now-sdk auth add --alias dev --host https://dev12345.service-now.com
+# Auth aliases are configured with the bundled command:
+nex-mcp-auth add dev12345 --alias dev --type oauth
+
+# Or import the aliases you already use with now-sdk:
+nex-mcp-auth import --from now-sdk
 ```
 
 ---
@@ -1468,9 +1471,9 @@ Step 4: Test with execute_script
 | Error | Cause | Resolution |
 |-------|-------|------------|
 | `No instance specified` | No `instance` parameter and no `SN_AUTH_ALIAS` env var | Pass `instance` or set `SN_AUTH_ALIAS` |
-| `No credentials found for auth alias "xxx"` | Alias not configured | Run `now-sdk auth add --alias xxx --host https://...` |
+| `No credentials found for auth alias "xxx"` | Alias not configured | Check `get_auth_status`, then run `nex-mcp-auth add <instance> --alias xxx` or `nex-mcp-auth import --from now-sdk` |
 | `ECONNREFUSED` | Instance unreachable | Check instance URL and network connectivity |
-| `401 Unauthorized` | Invalid or expired credentials | Reconfigure: `now-sdk auth add --alias <alias>` |
+| `401 Unauthorized` | Invalid or expired credentials | Sign in again: `nex-mcp-auth add <instance> --alias <alias>` |
 | `ACL restriction` | Insufficient permissions | Ensure the authenticated user has required roles |
 | `role elevation failed: not_elevatable` | The user may not elevate to security_admin | Report it; do not grant the role or switch credentials |
 | `partially_applied` (ACL tools) | An ACL create or delete stopped part way | `get_acl` the named ACL and report; do not retry blindly |

@@ -75,13 +75,13 @@ Before your agent can use the MCP server, ensure:
 
 2. **Auth aliases are configured** for your ServiceNow instances
    ```bash
-   now-sdk auth --add https://dev12345.service-now.com --alias dev --type oauth
-   now-sdk auth --add https://prod12345.service-now.com --alias prod --type oauth
+   npx --yes --package @sonisoft/now-sdk-ext-mcp nex-mcp-auth add dev12345 --alias dev --type oauth
+   npx --yes --package @sonisoft/now-sdk-ext-mcp nex-mcp-auth add prod12345 --alias prod --type oauth
    ```
 
 3. **Node.js 26+** is available in the environment
 
-For clients that cannot unlock the OS keyring, see [credential storage](../../CLAUDE.md#credential-storage) for importing credentials and enabling `SN_CRED_STORE_ENABLE=1`.
+For SDK credential imports and headless OAuth, see [credential setup](../../README.md#configure-credentials).
 
 ## Table behavior and ATF planning
 

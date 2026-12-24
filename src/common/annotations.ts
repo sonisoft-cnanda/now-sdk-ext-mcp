@@ -112,6 +112,7 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     list_tool_packages: READ,
     // Reports this process's permission policy; also registered outside TOOL_REGISTRY.
     get_policy_status: READ,
+    get_auth_status: READ,
 
     // ---- aggregate: server-side counts, no writes
     count_records: READ,

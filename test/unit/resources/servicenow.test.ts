@@ -1,14 +1,17 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals'
+import type { AliasInfo, StoreSummary } from '@sonisoft/sn-credstore'
 
 // Mocked before import: the resource module reaches the credential store and core.
+const mockListAliases = jest.fn<() => Promise<StoreSummary>>()
+const mockGetClientCredentialAlias = jest.fn<() => AliasInfo | undefined>()
+const mockResolveCredential = jest.fn()
 jest.unstable_mockModule('@sonisoft/sn-credstore', () => ({
-  listAliases: jest.fn(),
+  listAliases: mockListAliases,
+  getClientCredentialAlias: mockGetClientCredentialAlias,
+  resolveCredential: mockResolveCredential,
 }))
 jest.unstable_mockModule('../../../src/common/connection.js', () => ({
   withConnectionRetry: jest.fn(),
-  // Real implementation, not a stub: the tests drive it via the env var, and a
-  // stub here would make them assert against the mock rather than the behaviour.
-  isCredStoreActive: () => process.env.NOW_SDK_KEYCHAIN_PATCHED === '1',
 }))
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   ScopeManager: jest.fn().mockImplementation(() => ({ getCurrentApplication: jest.fn() })),
@@ -16,16 +19,18 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   SchemaDiscovery: jest.fn().mockImplementation(() => ({ discoverTableSchema: jest.fn() })),
 }))
 
-const { listAliases } = await import('@sonisoft/sn-credstore')
 const { withConnectionRetry } = await import('../../../src/common/connection.js')
 const { registerServiceNowResources } = await import('../../../src/resources/servicenow.js')
+const { registerGetAuthStatusTool } = await import('../../../src/tools/auth-status.js')
 const { createTestClientServer } = await import('../../helpers/mcp-test-helpers.js')
 
-const mockListAliases = listAliases as jest.MockedFunction<any>
 const mockRetry = withConnectionRetry as jest.MockedFunction<any>
 
 async function connect() {
-  return createTestClientServer((server) => { registerServiceNowResources(server) })
+  return createTestClientServer((server) => {
+    registerServiceNowResources(server)
+    registerGetAuthStatusTool(server)
+  })
 }
 
 describe('servicenow:// resources', () => {
@@ -33,8 +38,13 @@ describe('servicenow:// resources', () => {
 
   beforeEach(() => {
     jest.clearAllMocks()
+    mockListAliases.mockReset()
+    mockGetClientCredentialAlias.mockReset()
     process.env = { ...env }
     delete process.env.NOW_SDK_KEYCHAIN_PATCHED
+    delete process.env.SN_CRED_STORE_ENABLE
+    delete process.env.SN_CRED_STORE_DISABLE
+    delete process.env.SN_CRED_STORE_CLIENT_ALIAS
     delete process.env.SN_AUTH_ALIAS
   })
 
@@ -57,25 +67,27 @@ describe('servicenow:// resources', () => {
   })
 
   describe('servicenow://instances', () => {
-    it('reports the keyring as unenumerable rather than empty when the shim is off', async () => {
-      // An empty list would read as "no credentials configured" — the exact
-      // ambiguity sn-credstore exists to remove.
+    it('reports the SDK credential store when disable overrides enable', async () => {
       process.env.SN_AUTH_ALIAS = 'dev'
+      process.env.SN_CRED_STORE_DISABLE = '1'
+      process.env.SN_CRED_STORE_ENABLE = '1'
+      process.env.NOW_SDK_KEYCHAIN_PATCHED = '1'
       const { client } = await connect()
 
       const res = await client.readResource({ uri: 'servicenow://instances' })
       const body = JSON.parse(res.contents[0].text as string)
 
-      expect(body.credentialStore).toBe('os-keyring')
+      expect(body.credentialStore).toBe('sdk')
       expect(body.aliases).toBeNull()
       expect(body.defaultAlias).toBe('dev')
-      expect(body.note).toMatch(/not the same as having no/i)
+      expect(body.note).toContain('now-sdk auth --list')
       expect(mockListAliases).not.toHaveBeenCalled()
+      expect(mockGetClientCredentialAlias).not.toHaveBeenCalled()
     })
 
-    it('lists aliases when the shim is active', async () => {
-      process.env.NOW_SDK_KEYCHAIN_PATCHED = '1'
+    it('lists native aliases by default and keeps MCP alias selection explicit', async () => {
       mockListAliases.mockResolvedValue({
+        store: 'file', description: 'Fixture store', path: '/private/store-path',
         aliases: [{ alias: 'dev', isDefault: true, type: 'oauth', instanceUrl: 'https://dev.service-now.com' }],
       })
       const { client } = await connect()
@@ -85,43 +97,115 @@ describe('servicenow:// resources', () => {
       )
 
       expect(body.credentialStore).toBe('sn-credstore')
+      expect(body.backend).toBe('file')
+      expect(body.defaultAlias).toBeNull()
       expect(body.aliases).toHaveLength(1)
       expect(body.aliases[0].alias).toBe('dev')
+      expect(body.path).toBeUndefined()
     })
 
-    it('never exposes credential material', async () => {
-      // listAliases is documented as metadata-only, but this resource is the one
-      // most likely to be attached wholesale into a conversation.
-      process.env.NOW_SDK_KEYCHAIN_PATCHED = '1'
+    it('shares public metadata with the read-only tool without exposing credentials', async () => {
+      const alias = {
+        alias: 'dev', isDefault: true, type: 'basic' as const,
+        instanceUrl: 'https://user:SUPER-SECRET-URL@dev.service-now.com/path?token=SUPER-SECRET-TOKEN',
+        username: 'fixture-admin', password: 'SUPER-SECRET', access_token: 'SUPER-SECRET-TOKEN',
+      }
       mockListAliases.mockResolvedValue({
-        aliases: [{
-          alias: 'dev', isDefault: true, type: 'basic',
-          instanceUrl: 'https://dev.service-now.com', username: 'admin',
-          password: 'SUPER-SECRET', access_token: 'SUPER-SECRET-TOKEN',
-        }],
+        store: 'file', description: 'Fixture store', path: '/private/store-path', aliases: [alias],
       })
       const { client } = await connect()
 
       const text = (await client.readResource({ uri: 'servicenow://instances' })).contents[0].text as string
+      const statusTool = (await client.listTools()).tools.find(({ name }) => name === 'get_auth_status')
+      const result = await client.callTool({ name: 'get_auth_status', arguments: {} })
 
+      expect(statusTool?.annotations?.readOnlyHint).toBe(true)
+      expect(statusTool?.inputSchema?.properties).toEqual({})
+      expect(result.structuredContent).toEqual(JSON.parse(text))
+      expect(result.structuredContent?.aliases).toEqual([
+        { alias: 'dev', source: 'vault', isDefault: true, type: 'basic', instanceUrl: 'https://dev.service-now.com' },
+      ])
+      expect(mockResolveCredential).not.toHaveBeenCalled()
       expect(text).not.toContain('SUPER-SECRET')
-      expect(text).not.toContain('SUPER-SECRET-TOKEN')
+      expect(text).not.toContain('fixture-admin')
+      expect(JSON.stringify(result)).not.toContain('SUPER-SECRET')
     })
 
-    it('reports a store it cannot read, rather than returning an empty list', async () => {
-      process.env.NOW_SDK_KEYCHAIN_PATCHED = '1'
-      const err: any = new Error('store unavailable')
-      err.remediation = 'run sn-credstore doctor'
-      mockListAliases.mockRejectedValue(err)
+    it.each([
+      ['STORE_UNAVAILABLE', 'SN_CRED_STORE_PATH'],
+      ['STORE_DECRYPT_FAILED', 'host and user account'],
+      ['STORE_CORRUPT', 'backup'],
+      ['PLAINTEXT_NOT_PERMITTED', 'encrypted backend'],
+    ])('sanitizes %s while reporting the headless client alias', async (code, guidance) => {
+      process.env.SN_AUTH_ALIAS = 'machine'
+      mockGetClientCredentialAlias.mockReturnValue({
+        alias: 'machine', isDefault: false, type: 'oauth', instanceUrl: 'https://dev.service-now.com',
+      })
+      mockListAliases.mockRejectedValue(Object.assign(new Error('private payload'), {
+        code,
+        remediation: 'private path',
+      }))
       const { client } = await connect()
 
-      const body = JSON.parse(
-        (await client.readResource({ uri: 'servicenow://instances' })).contents[0].text as string
-      )
+      const text = (await client.readResource({ uri: 'servicenow://instances' })).contents[0].text as string
+      const body = JSON.parse(text)
 
+      expect(body.defaultAlias).toBe('machine')
+      expect(body.clientCredential.alias).toBe('machine')
       expect(body.aliases).toBeNull()
-      expect(body.error).toBe('store unavailable')
-      expect(body.remediation).toBe('run sn-credstore doctor')
+      expect(body.error).toBe('The stored aliases could not be read.')
+      expect(body.errorCode).toBe(code)
+      expect(body.remediation).toContain(guidance)
+      const result = await client.callTool({ name: 'get_auth_status', arguments: {} })
+      expect(result.structuredContent).toEqual(body)
+      expect(JSON.stringify(result)).not.toMatch(/private|doctor/)
+      expect(mockResolveCredential).not.toHaveBeenCalled()
+    })
+
+    it('keeps unrecognized error codes private', async () => {
+      mockListAliases.mockRejectedValue(Object.assign(new Error('private payload'), { code: 'private code' }))
+      const { client } = await connect()
+      const result = await client.callTool({ name: 'get_auth_status', arguments: {} })
+
+      expect(result.structuredContent?.errorCode).toBeUndefined()
+      expect(result.structuredContent?.remediation).toContain('nex-mcp-auth backend')
+      expect(JSON.stringify(result)).not.toMatch(/private|doctor/)
+    })
+
+    it('reports both origins and client precedence for an alias conflict', async () => {
+      mockGetClientCredentialAlias.mockReturnValue({
+        alias: 'dev', isDefault: false, type: 'oauth', instanceUrl: 'https://headless.service-now.com',
+      })
+      mockListAliases.mockResolvedValue({
+        store: 'file', description: 'Fixture store', path: '/private/store-path',
+        aliases: [{ alias: 'dev', isDefault: true, type: 'basic', instanceUrl: 'https://stored.service-now.com' }],
+      })
+      const { client } = await connect()
+      const result = await client.callTool({ name: 'get_auth_status', arguments: {} })
+
+      expect(result.structuredContent?.aliases).toMatchObject([
+        { alias: 'dev', source: 'client_credentials', instanceUrl: 'https://headless.service-now.com' },
+        { alias: 'dev', source: 'vault', instanceUrl: 'https://stored.service-now.com' },
+      ])
+      expect(result.structuredContent?.aliasConflict).toMatchObject({
+        alias: 'dev', precedence: 'client_credentials', warning: expect.stringContaining('takes precedence'),
+      })
+    })
+
+    it('reports a conflict even when the client configuration is invalid', async () => {
+      process.env.SN_CRED_STORE_CLIENT_ALIAS = 'dev'
+      mockGetClientCredentialAlias.mockImplementation(() => { throw new Error('private metadata') })
+      mockListAliases.mockResolvedValue({
+        store: 'file', description: 'Fixture store', path: '/private/store-path',
+        aliases: [{ alias: 'dev', isDefault: true, type: 'basic', instanceUrl: 'https://stored.service-now.com' }],
+      })
+      const { client } = await connect()
+      const result = await client.callTool({ name: 'get_auth_status', arguments: {} })
+
+      expect(result.structuredContent?.clientCredential).toBeNull()
+      expect(result.structuredContent?.clientCredentialError).toContain('SN_CRED_STORE_CLIENT_ALIAS')
+      expect(result.structuredContent?.aliasConflict).toMatchObject({ alias: 'dev', precedence: 'client_credentials' })
+      expect(JSON.stringify(result)).not.toContain('private metadata')
     })
   })
 

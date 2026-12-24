@@ -7,7 +7,7 @@
  * a round trip and puts transient reference data into the conversation as tool
  * output.
  *
- * TWO RULES SHAPE EVERYTHING HERE:
+ * INSTANCE-SCOPED RESOURCES:
  *
  * 1. Each resource is backed by the SAME core manager as its equivalent tool,
  *    and goes through `withConnectionRetry` exactly as tools do. A parallel
@@ -30,27 +30,8 @@
 
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ScopeManager, UpdateSetManager, SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
-import { listAliases, AliasInfo } from "@sonisoft/sn-credstore";
-import { withConnectionRetry, isCredStoreActive } from "../common/connection.js";
-
-/**
- * Projects an alias onto exactly the fields intended for publication.
- *
- * `listAliases` is documented as returning metadata only, and today it does.
- * This does not rely on that. It is a positive allowlist rather than a filter,
- * so a field added upstream is omitted by default instead of published by
- * default — and this is the single most attachable resource in the server, the
- * one most likely to be pasted wholesale into a conversation.
- */
-function publicAliasFields(alias: AliasInfo): Record<string, unknown> {
-    return {
-        alias: alias.alias,
-        isDefault: alias.isDefault,
-        type: alias.type,
-        instanceUrl: alias.instanceUrl,
-        ...(alias.username === undefined ? {} : { username: alias.username }),
-    };
-}
+import { withConnectionRetry } from "../common/connection.js";
+import { readAuthStatus } from "../common/auth-status.js";
 
 function json(uri: string, body: unknown) {
     return {
@@ -64,17 +45,7 @@ function json(uri: string, body: unknown) {
     };
 }
 
-/**
- * `servicenow://instances` — which instances this server can serve.
- *
- * Deliberately reports WHICH STORE it read. When the sn-credstore shim is not
- * active the SDK's OS keyring is authoritative, and that cannot be enumerated —
- * so the alias list is reported as unavailable rather than as empty. An empty
- * list would read as "no credentials configured", which is precisely the
- * ambiguity sn-credstore exists to remove.
- *
- * Contains no secret material: `listAliases` returns metadata only.
- */
+/** Shares the local metadata reported by get_auth_status. */
 function registerInstancesResource(server: McpServer): void {
     server.registerResource(
         "instances",
@@ -82,46 +53,11 @@ function registerInstancesResource(server: McpServer): void {
         {
             title: "Configured ServiceNow instances",
             description:
-                "Aliases this server can connect to, the alias used when a tool omits one, " +
-                "and which credential store those aliases were read from. Contains no secrets.",
+                "Configured ServiceNow aliases, the alias selected by SN_AUTH_ALIAS, " +
+                "and the server's credential source. Contains metadata only.",
             mimeType: "application/json",
         },
-        async (uri) => {
-            const shimActive = isCredStoreActive();
-            const defaultAlias = process.env.SN_AUTH_ALIAS ?? null;
-
-            if (!shimActive) {
-                return json(uri.href, {
-                    defaultAlias,
-                    credentialStore: "os-keyring",
-                    aliases: null,
-                    note:
-                        "The sn-credstore shim is not active, so credentials come from the OS " +
-                        "keyring, which cannot be enumerated. This is not the same as having no " +
-                        "credentials. Set SN_CRED_STORE_ENABLE=1 to read from sn-credstore instead.",
-                });
-            }
-
-            try {
-                const summary = await listAliases();
-                return json(uri.href, {
-                    defaultAlias,
-                    credentialStore: "sn-credstore",
-                    aliases: summary.aliases.map(publicAliasFields),
-                });
-            } catch (error) {
-                // A store that cannot be read is a finding to report, not an
-                // empty list to hand back.
-                const message = error instanceof Error ? error.message : String(error);
-                return json(uri.href, {
-                    defaultAlias,
-                    credentialStore: "sn-credstore",
-                    aliases: null,
-                    error: message,
-                    remediation: (error as { remediation?: string })?.remediation,
-                });
-            }
-        },
+        async (uri) => json(uri.href, await readAuthStatus()),
     );
 }
 

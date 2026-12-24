@@ -1,15 +1,13 @@
-import { resolveSessionCredentials } from "@sonisoft/now-sdk-ext-core";
-import {
-  ServiceNowInstance,
-  ServiceNowSettingsInstance,
-} from "@sonisoft/now-sdk-ext-core";
+import * as core from "@sonisoft/now-sdk-ext-core";
+import type { ServiceNowSettingsInstance } from "@sonisoft/now-sdk-ext-core";
 import { getLogger } from "./logging.js";
+import { credentialStoreMode } from "./auth-config.js";
 
 const log = getLogger("connection");
 
 /** Cached instance with creation timestamp for TTL expiry. */
 interface CacheEntry {
-  instance: ServiceNowInstance;
+  instance: core.ServiceNowInstance;
   createdAt: number;
 }
 
@@ -56,15 +54,42 @@ function resolveAlias(authAlias?: string): string {
   if (!resolved) {
     throw new Error(
       "No instance specified. Either pass an instance alias " +
-        '(e.g., "on my myinstance instance") or set the SN_AUTH_ALIAS environment variable.'
+        '(e.g., "on my myinstance instance") or set the SN_AUTH_ALIAS environment variable. ' +
+        'Use get_auth_status to see configured aliases.'
     );
   }
   return resolved;
 }
 
+async function resolveMcpCredentials(alias: string) {
+  try {
+    return await core.resolveSessionCredentials(alias);
+  } catch (error) {
+    if (!error || typeof error !== "object" || !("code" in error)) throw error;
+    if (error.code === "NEX_AUTH_STORE_UNAVAILABLE" && credentialStoreMode() === "sn-credstore") {
+      const cause = "remediation" in error && typeof error.remediation === "string" ? `${error.remediation} ` : "";
+      throw new core.SessionAuthError(error.code, `${cause}The MCP server now uses its bundled credential store by ` +
+        "default. To keep using the ServiceNow SDK store, set `SN_CRED_STORE_DISABLE=1` in the MCP server environment. " +
+        "To use the bundled store on a host without systemd-creds, run `nex-mcp-auth backend --set file` to choose the " +
+        "unencrypted owner-only file backend, then `nex-mcp-auth import --from now-sdk`.");
+    }
+    if (error.code !== "NEX_AUTH_ALIAS_NOT_FOUND") throw error;
+
+    const guidance = credentialStoreMode() === "sdk"
+      ? "Check the ServiceNow SDK store with `now-sdk auth --list` or add the alias with " +
+        "`now-sdk auth --add <instance> --alias <alias>`. If an older SDK stored it in the OS keyring, " +
+        "run from a session that can unlock it."
+      : "Use `nex-mcp-auth list` to check the bundled store or `nex-mcp-auth add <instance> --alias <alias>` to add it. " +
+        "To reuse ServiceNow SDK aliases, run `nex-mcp-auth import --from now-sdk` from a session that can read " +
+        "the SDK store. Use `--from keyring` for SDK 4.13 and earlier. To keep using the SDK store directly, set " +
+        "`SN_CRED_STORE_DISABLE=1` in the MCP server environment.";
+    const remediation = `No credentials found for auth alias ${JSON.stringify(alias)}. ${guidance}`;
+    throw new core.SessionAuthError(error.code, remediation);
+  }
+}
+
 /**
- * Returns a ServiceNowInstance using stored credentials from the ServiceNow
- * CLI credential store (snc configure).
+ * Returns a ServiceNowInstance using the configured credential provider in core.
  *
  * Resolution order: explicit authAlias parameter → SN_AUTH_ALIAS env var.
  * Throws if neither is available.
@@ -77,7 +102,7 @@ function resolveAlias(authAlias?: string): string {
 export async function getServiceNowInstance(
   authAlias?: string,
   options?: ConnectionOptions
-): Promise<ServiceNowInstance> {
+): Promise<core.ServiceNowInstance> {
   const resolvedAlias = resolveAlias(authAlias);
   const key = cacheKey(resolvedAlias, options);
 
@@ -92,37 +117,16 @@ export async function getServiceNowInstance(
     instanceCache.delete(key);
   }
 
-  const credential = await resolveSessionCredentials(resolvedAlias);
-  if (!credential) {
-    // The previous text told users to run "snc configure", which is not a
-    // command this SDK has ever shipped — so the one actionable line in the
-    // error sent them nowhere.
-    //
-    // Distinguish the two causes, because from here they look identical: with
-    // the shim inactive, a null credential usually means the keyring could not
-    // be unlocked (KeyChain.getPassword() swallows that and returns null)
-    // rather than that the alias is missing. An MCP server is always launched
-    // non-interactively, so that is the likelier of the two.
-    const shimActive = process.env.NOW_SDK_KEYCHAIN_PATCHED === "1";
-    throw new Error(
-      `No credentials found for auth alias "${resolvedAlias}". ` +
-        (shimActive
-          ? `Run "nex auth list" to see stored aliases, or ` +
-            `"now-sdk-x auth --add <instance>" to add one.`
-          : `The headless credential store is not active, so the SDK is reading ` +
-            `the OS keyring, which this process cannot unlock. Check that ` +
-            `SN_CRED_STORE_DISABLE is unset, then run "nex auth doctor".`)
-    );
-  }
+  const credential = await resolveMcpCredentials(resolvedAlias);
 
   const snSettings: ServiceNowSettingsInstance = {
     alias: resolvedAlias,
     credential,
-    credentialProvider: () => resolveSessionCredentials(resolvedAlias),
+    credentialProvider: () => resolveMcpCredentials(resolvedAlias),
     ...(options?.elevatedRoles?.length ? { elevatedRoles: [...options.elevatedRoles] } : {}),
   };
 
-  const instance = new ServiceNowInstance(snSettings);
+  const instance = new core.ServiceNowInstance(snSettings);
   if (options?.elevatedRoles?.length) {
     // An audit trail of elevated connections: the session stays elevated on the instance until its idle timeout.
     log.info("Created an elevated connection; it elevates at each login", { alias: resolvedAlias, roles: [...options.elevatedRoles] });
@@ -143,20 +147,6 @@ export function clearInstance(authAlias?: string, options?: ConnectionOptions): 
   if (resolved) {
     instanceCache.delete(cacheKey(resolved, options));
   }
-}
-
-/** Patterns that indicate a connection/session problem worth retrying. */
-/** Set by sn-credstore's shim once it has taken over credential storage. */
-export const CRED_STORE_PATCHED_ENV = "NOW_SDK_KEYCHAIN_PATCHED";
-
-/**
- * True when credentials come from sn-credstore rather than the OS keyring.
- *
- * Exported so callers do not re-spell the variable name and the "=== 1"
- * convention; both were already duplicated once.
- */
-export function isCredStoreActive(): boolean {
-  return process.env[CRED_STORE_PATCHED_ENV] === "1";
 }
 
 const RETRYABLE_PATTERNS =
@@ -201,7 +191,7 @@ export function isRetryableResponse(
  */
 export async function withConnectionRetry<T>(
   authAlias: string | undefined,
-  operation: (instance: ServiceNowInstance) => Promise<T>,
+  operation: (instance: core.ServiceNowInstance) => Promise<T>,
   options?: ConnectionOptions
 ): Promise<T> {
   const snInstance = await getServiceNowInstance(authAlias, options);

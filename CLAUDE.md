@@ -11,7 +11,7 @@ This is a TypeScript MCP server built on `@modelcontextprotocol/sdk` (v1.x). It 
 - **Framework**: `@modelcontextprotocol/sdk` v1.x (official MCP TypeScript SDK)
 - **Core Library**: `@sonisoft/now-sdk-ext-core` (see package.json for the range) — provides all ServiceNow communication (auth, HTTP, WebSocket, script execution, ATF, syslog, etc.)
 - **Transport**: stdio (standard for local MCP servers used by Claude Desktop, VS Code, Cursor, etc.)
-- **Auth**: Instance resolution follows a fallback chain: tool `instance` parameter → `SN_AUTH_ALIAS` env var. If the user says "on my myinstance instance", the AI passes `instance: "myinstance"`. If no instance is mentioned, the env var is used. The connection manager in `src/common/connection.ts` resolves the alias to credentials via `@servicenow/sdk-cli`'s credential store and caches instances per alias.
+- **Auth**: Instance resolution follows a fallback chain: tool `instance` parameter → `SN_AUTH_ALIAS` env var. If the user says "on my myinstance instance", the AI passes `instance: "myinstance"`. If no instance is mentioned, the env var is used. The connection manager in `src/common/connection.ts` calls core's credential resolver and caches instances per alias.
 
 ## Directory Structure
 
@@ -36,7 +36,7 @@ The CLI is the reference implementation for how to use the core library. When ad
 
 - All ServiceNow HTTP communication goes through `ServiceNowRequest` from the core library, which handles auth, CSRF tokens, cookies, and session management automatically.
 - `BackgroundScriptExecutor` posts to `/sys.scripts.do` with a CSRF token, parses the XML response, and returns structured `BackgroundScriptExecutionResult`.
-- Authentication uses `getCredentials()` from `@servicenow/sdk-cli` which reads from the ServiceNow CLI's stored credential system (same credentials used by `nex` CLI).
+- Core resolves credentials through `@sonisoft/sn-credstore` by default. The server enables native resolution for its process at startup.
 - The MCP server MUST NOT write to stdout — it is reserved for JSON-RPC, and one stray byte desynchronises the client's parser for the whole session. Use `getLogger()` from `src/common/logging.js`, which writes to stderr and redacts credentials; or the MCP logging context (`ctx.mcpReq.log()`). Do not use `console.log`/`console.error` directly: a raw `console.error` stringifies whatever it is handed, and an auth or HTTP failure carries a live session.
 - `initLogging()` runs at the very top of `src/index.ts`, before anything constructs a core manager. Core's loggers are field initializers, and until NEX-3 merely constructing one created `./logs/` in whatever directory the client launched this server from. File logging is now off unless `NEX_LOG_FILE` or `NEX_LOG_DIR` is set.
 
@@ -79,9 +79,9 @@ Every tool that interacts with a ServiceNow instance should include an optional 
 | Variable | Default | Description |
 |---|---|---|
 | `SN_AUTH_ALIAS` | _(none)_ | Default auth alias used when the tool's `instance` parameter is omitted |
-| `SN_CRED_STORE_ENABLE` | _(unset)_ | Opt in to `@sonisoft/sn-credstore` instead of the OS keyring |
-| `SN_CRED_STORE_DISABLE` | _(unset)_ | Hard off switch; wins over `SN_CRED_STORE_ENABLE` |
-| `SN_CRED_STORE` | `systemd-creds` | Credential store backend: `systemd-creds`, `file`, or `auto` |
+| `SN_CRED_STORE_ENABLE` | _(unset)_ | Existing `1` configurations use the default native store |
+| `SN_CRED_STORE_DISABLE` | _(unset)_ | Unset, empty, `0`, or `false` (case-insensitive) selects the native store. Any other value selects the SDK store and takes precedence over `SN_CRED_STORE_ENABLE`. |
+| `SN_CRED_STORE` | `auto` | Credential store backend, for example `systemd-creds` or `file` |
 | `SN_CRED_STORE_PATH` | _(XDG state dir)_ | Override the credential store location |
 | `SN_CRED_STORE_DEBUG` | _(unset)_ | Verbose credential-store diagnostics on stderr |
 | `NEX_LOG_FILE` | _(off)_ | `1`/`true` writes a log file to `$XDG_STATE_HOME/now-sdk-ext/logs`. Off by default — this server's cwd is chosen by its client |
@@ -92,25 +92,16 @@ Every tool that interacts with a ServiceNow instance should include an optional 
 
 ## Credential Storage
 
-An MCP server is always launched as a non-interactive child process, which cannot
-unlock the OS keyring that `now-sdk` keeps credentials behind. Up to SDK 4.13 the
-failure is silent — `KeyChain.getPassword()` swallows the error and returns `null`,
-so every tool call reports "no credentials" regardless of what is stored. From SDK
-4.14 the credentials live in `~/.now-sdk/credentials.enc` with the key in the
-keyring, and tool calls fail with `NEX_AUTH_STORE_UNAVAILABLE` (the lookup leaves the
-credentials unchanged; never run `now-sdk auth --delete all` to "fix" it). Import them once from a
-desktop session with `sn-credstore import --from now-sdk` (or `--from keyring` for
-now-sdk 4.13 and older).
+`src/common/credstore-boot.ts` selects core's native credential resolver for the
+MCP process. `SN_CRED_STORE_DISABLE=1` selects the SDK credential store, which
+may require a desktop session to unlock the OS keyring. Import existing SDK
+aliases with `nex-mcp-auth import --from now-sdk` from a session that can read the
+SDK store. For SDK 4.13 or older, use `--from keyring`. See [credential setup and
+headless OAuth](README.md#configure-credentials).
 
-`src/common/credstore-boot.ts` is imported first by `src/index.ts`. It does
-nothing unless `SN_CRED_STORE_ENABLE=1` is set in the server's `env` block, in
-which case it redirects the SDK's credential storage to `@sonisoft/sn-credstore`,
-a headless-safe store several concurrent processes can share. Opting in is the
-usual choice for this server; the default stays on the keyring so behaviour is
-unchanged for anyone who has not asked.
-
-The boot module writes only to **stderr** — stdout is the JSON-RPC transport, and
-a non-protocol byte there breaks the client's parser.
+`nex-mcp-auth` runs in a separate terminal process. The boot module writes
+diagnostics only to stderr. MCP stdout carries JSON-RPC. The `get_auth_status`
+tool and `servicenow://instances` resource use the same metadata projection.
 
 ## Releasing & Publishing
 
