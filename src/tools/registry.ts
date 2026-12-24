@@ -174,6 +174,7 @@ import {
   registerCheckInstanceHealthTool,
 } from "../tools/health.js";
 import {
+  registerChangeKbArticleStateTool,
   registerCreateKbArticleTool,
   registerCreateKbCategoryTool,
   registerGetKbArticleTool,
@@ -385,6 +386,7 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   // ---- health
   check_instance_health: registerCheckInstanceHealthTool,
   // ---- knowledge
+  change_kb_article_state: registerChangeKbArticleStateTool,
   create_kb_article: registerCreateKbArticleTool,
   create_kb_category: registerCreateKbCategoryTool,
   get_kb_article: registerGetKbArticleTool,

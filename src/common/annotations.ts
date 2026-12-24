@@ -265,8 +265,9 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     get_kb_article: READ,
     create_kb_article: CREATE,
     update_kb_article: OVERWRITE,
-    // A state transition to published; repeating leaves it published.
-    publish_kb_article: SET,
+    // Both run the knowledge base's own flow or workflow, which someone else authored, through a background script.
+    publish_kb_article: ARBITRARY,
+    change_kb_article_state: ARBITRARY,
 
     // ---- lookups
     lookup_app: READ,

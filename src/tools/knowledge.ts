@@ -1,8 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { KnowledgeManager } from "@sonisoft/now-sdk-ext-core";
+import { KnowledgeManager, isPolicyRefusal, type KnowledgeLifecycleAction, type KnowledgeLifecyclePreview, type KnowledgeLifecycleResult } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { clean, cleanMessage, text as textResult } from "../common/tool-text.js";
 
 /**
  * Instance parameter description shared across knowledge tools.
@@ -415,8 +416,8 @@ export function registerCreateKbArticleTool(server: McpServer): void {
       title: "Create Knowledge Article",
       description:
         "Create a new knowledge article in a specified knowledge base. The article is " +
-        "created in 'draft' workflow state by default. Use publish_kb_article to make " +
-        "it visible to end users.\n\n" +
+        "always created as a draft. Use publish_kb_article to publish it through the " +
+        "knowledge base's own process.\n\n" +
         "The body content can be provided as HTML (text field) or wiki markup (wiki field). " +
         "HTML is the more common format.\n\n" +
         "IMPORTANT: This creates a new article on the instance.",
@@ -445,13 +446,13 @@ export function registerCreateKbArticleTool(server: McpServer): void {
           .optional()
           .describe("The article type (e.g., 'text', 'wiki'). Defaults to platform default."),
         workflow_state: z
-          .enum(["draft", "published", "retired"])
-          .default("draft")
-          .describe("The initial workflow state: 'draft' (default), 'published', or 'retired'."),
+          .enum(["draft"])
+          .optional()
+          .describe("Always 'draft'. Publish with publish_kb_article afterwards."),
         additional_fields: z
           .record(z.string())
           .optional()
-          .describe("Optional additional fields to set on the article record as key-value pairs."),
+          .describe("Optional additional fields to set on the article record as key-value pairs (not workflow_state)."),
       },
     },
     async ({
@@ -462,9 +463,9 @@ export function registerCreateKbArticleTool(server: McpServer): void {
       wiki,
       category_sys_id,
       article_type,
-      workflow_state,
       additional_fields,
     }) => {
+      if (additional_fields?.workflow_state !== undefined) return stateRefusal("create_kb_article");
       try {
         const article = await withConnectionRetry(instance, async (snInstance) => {
           const mgr = new KnowledgeManager(snInstance);
@@ -475,7 +476,6 @@ export function registerCreateKbArticleTool(server: McpServer): void {
             wiki,
             categorySysId: category_sys_id,
             articleType: article_type,
-            workflowState: workflow_state,
             additionalFields: additional_fields,
           });
         });
@@ -515,7 +515,8 @@ export function registerUpdateKbArticleTool(server: McpServer): void {
       title: "Update Knowledge Article",
       description:
         "Update an existing knowledge article's fields. Only the fields provided will " +
-        "be modified; all others remain unchanged.\n\n" +
+        "be modified; all others remain unchanged. It cannot change the workflow state: use " +
+        "publish_kb_article or change_kb_article_state, which run the knowledge base's own process.\n\n" +
         "IMPORTANT: This modifies the article on the instance.",
       inputSchema: {
         instance: z.string().optional().describe(INSTANCE_DESC),
@@ -534,13 +535,13 @@ export function registerUpdateKbArticleTool(server: McpServer): void {
         workflow_state: z
           .string()
           .optional()
-          .describe("Change the workflow state ('draft', 'published', 'retired')."),
+          .describe("Refused here. Use publish_kb_article or change_kb_article_state."),
         article_type: z.string().optional().describe("Change the article type."),
         active: z.boolean().optional().describe("Set the article's active flag."),
         additional_fields: z
           .record(z.string())
           .optional()
-          .describe("Optional additional fields to update as key-value pairs."),
+          .describe("Optional additional fields to update as key-value pairs (not workflow_state)."),
       },
     },
     async ({
@@ -556,6 +557,7 @@ export function registerUpdateKbArticleTool(server: McpServer): void {
       active,
       additional_fields,
     }) => {
+      if (workflow_state !== undefined || additional_fields?.workflow_state !== undefined) return stateRefusal("update_kb_article");
       try {
         const article = await withConnectionRetry(instance, async (snInstance) => {
           const mgr = new KnowledgeManager(snInstance);
@@ -565,7 +567,6 @@ export function registerUpdateKbArticleTool(server: McpServer): void {
             wiki,
             knowledgeBaseSysId: knowledge_base_sys_id,
             categorySysId: category_sys_id,
-            workflowState: workflow_state,
             articleType: article_type,
             active,
             additionalFields: additional_fields,
@@ -595,8 +596,79 @@ export function registerUpdateKbArticleTool(server: McpServer): void {
 }
 
 // ============================================================
-// 9. publish_kb_article
+// 9. publish_kb_article, change_kb_article_state
 // ============================================================
+
+/** Writing workflow_state directly would skip the knowledge base's flows, approvals and versioning. */
+function stateRefusal(tool: string) {
+  return {
+    ...textResult([`Error (${tool}): workflow_state cannot be set here: it would skip the knowledge base's flows, approvals and versioning. ` +
+      "Use publish_kb_article or change_kb_article_state. Nothing was sent."]),
+    isError: true,
+  };
+}
+
+const ARTICLE_ID = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{1,40}$/, "an article number or a 32-character sys_id")
+  .describe("The article: its sys_id (that exact version), or its number such as KB0010023 (its latest version).");
+const PREVIEW = z.boolean().optional().describe("Only check whether it is possible and which process would run; nothing changes. Default false.");
+
+const OUTCOME: Record<KnowledgeLifecycleResult["status"], string> = {
+  published: "It is published: users with access to the knowledge base can see it.",
+  in_review: "It is NOT published yet: the knowledge base requires approval and the article is in review. Do not work around the approval.",
+  scheduled: "It is scheduled to be published later.",
+  retired: "It is retired.",
+  pending_retirement: "It is NOT retired yet: the knowledge base requires approval to retire it.",
+  draft: "It is a draft again.",
+  checked_out: "A new draft version was made; the published version is unchanged.",
+  refused: "Nothing was changed.",
+  unchanged: "The platform's method ran but the state did not change; other fields may have. Read the article before trying again.",
+  other_state: "The knowledge base's process moved it to a state of its own. Tell the user which one.",
+  failed: "The platform's method failed. Read the article before trying again.",
+};
+
+function processLine(r: KnowledgeLifecyclePreview): string[] {
+  return [
+    ...(r.process ? [`Process: ${r.process.type}${r.process.name ? ` "${clean(r.process.name)}"` : ""}`] : []),
+    ...(r.approvals ? [`Approvals still requested: ${r.approvals}`] : []),
+  ];
+}
+
+async function lifecycle(tool: string, instance: string | undefined, action: KnowledgeLifecycleAction, id: string, preview: boolean, replacement?: string) {
+  try {
+    const options = replacement ? { replacement } : {};
+    const result = await withConnectionRetry<KnowledgeLifecyclePreview | KnowledgeLifecycleResult>(
+      instance,
+      (sn) => {
+        const manager = new KnowledgeManager(sn);
+        return preview ? manager.previewLifecycle(action, id, options) : manager.runLifecycle(action, id, options);
+      },
+      { retry: false }
+    );
+    const { article, refusal } = result;
+    const who = `Article ${clean(article.number)} (${clean(article.sysId)}${article.version ? `, version ${clean(article.version)}` : ""})`;
+    const why = refusal ? [`Refused: ${refusal.code}: ${cleanMessage(refusal.message)}`] : [];
+    if (!("status" in result)) {
+      return textResult([`${who} is "${clean(article.state)}". ${action} is ${result.allowed ? "possible" : "NOT possible"}. Nothing was changed.`, ...why, ...processLine(result)]);
+    }
+    const lines = [
+      `${who}: ${action} ${result.ok ? "done" : "NOT done"}, status ${result.status}` + (result.after ? `, state "${clean(article.state)}" -> "${clean(result.after.state)}" (read back)` : "") + ".",
+      OUTCOME[result.status],
+      ...why,
+      ...processLine(result),
+      ...(result.newVersion ? [`New draft version: ${clean(result.newVersion.sysId)} (version ${clean(result.newVersion.version ?? "")})`] : []),
+      ...(result.error ? [`Platform error: ${cleanMessage(result.error)}`] : []),
+    ];
+    return { ...textResult(lines), ...(result.ok ? {} : { isError: true }) };
+  } catch (error) {
+    const message = cleanMessage(error instanceof Error ? error.message : String(error));
+    const lines = isPolicyRefusal(error)
+      ? [`Error (${tool}): refused by policy: ${message}`]
+      : [`Error (${tool}): ${message}`, ...(preview ? [] : ["If the request reached the instance the article may have changed: read it with get_kb_article before trying again."])];
+    return { ...textResult(lines), isError: true };
+  }
+}
 
 export function registerPublishKbArticleTool(server: McpServer): void {
   server.registerTool(
@@ -605,40 +677,46 @@ export function registerPublishKbArticleTool(server: McpServer): void {
       annotations: annotationsFor("publish_kb_article"),
       title: "Publish Knowledge Article",
       description:
-        "Publish a draft knowledge article by setting its workflow_state to 'published'. " +
-        "This makes the article visible to end users who have access to the knowledge base.\n\n" +
-        "IMPORTANT: This makes the article publicly visible. Ensure the content has been " +
-        "reviewed before publishing.",
+        "Publish a draft knowledge article the way its Publish button does: the knowledge base's own publish flow runs. Where the " +
+        "base requires approval the article goes to review and is NOT published; the result says which happened. Use preview " +
+        "to see the process first.\n\n" +
+        "IMPORTANT: once published the article is visible to everyone with access to the knowledge base. Only when the user asked.",
       inputSchema: {
         instance: z.string().optional().describe(INSTANCE_DESC),
-        sys_id: z.string().describe("The sys_id of the article to publish."),
+        sys_id: ARTICLE_ID,
+        preview: PREVIEW,
       },
     },
-    async ({ instance, sys_id }) => {
-      try {
-        const article = await withConnectionRetry(instance, async (snInstance) => {
-          const mgr = new KnowledgeManager(snInstance);
-          return await mgr.publishArticle(sys_id);
-        });
+    async ({ instance, sys_id, preview }) => lifecycle("publish_kb_article", instance, "publish", sys_id, preview === true)
+  );
+}
 
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text:
-                `Article '${article.short_description}' published successfully.\n` +
-                `Number: ${article.number}\n` +
-                `sys_id: ${article.sys_id}`,
-            },
-          ],
-        };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return {
-          content: [{ type: "text" as const, text: `Error publishing article: ${message}` }],
-          isError: true,
-        };
+export function registerChangeKbArticleStateTool(server: McpServer): void {
+  server.registerTool(
+    "change_kb_article_state",
+    {
+      annotations: annotationsFor("change_kb_article_state"),
+      title: "Change Knowledge Article State",
+      description:
+        "Retire, republish, recall or check out a knowledge article the way its form's buttons do, through the knowledge base's own " +
+        "flows, approvals and versioning. retire: from published; may need approval; replacement names the article to use instead. " +
+        "republish: from retired, straight to published with no approval. recall: takes an article in review or scheduled back to " +
+        "draft and cancels its pending approvals. checkout: makes a new draft version of a published article, to edit and then " +
+        "publish_kb_article. The result is read back.\n\n" +
+        "IMPORTANT: this changes what readers see. Only when the user asked; use preview to check first.",
+      inputSchema: {
+        instance: z.string().optional().describe(INSTANCE_DESC),
+        action: z.enum(["retire", "republish", "recall", "checkout"]).describe("What to do."),
+        article: ARTICLE_ID,
+        replacement: z.string().regex(/^[0-9a-f]{32}$/).optional().describe("retire only: sys_id of the published article that replaces this one."),
+        preview: PREVIEW,
+      },
+    },
+    async ({ instance, action, article, replacement, preview }) => {
+      if (replacement && action !== "retire") {
+        return { ...textResult(["Error (change_kb_article_state): replacement is only for retire. Nothing was sent."]), isError: true };
       }
+      return lifecycle("change_kb_article_state", instance, action, article, preview === true, replacement);
     }
   );
 }
