@@ -3562,6 +3562,19 @@ No changes were made. Set confirm=true to execute the update.
 
 ---
 
+## Record recovery
+
+| Tool | Does | Needs |
+|------|------|-------|
+| `find_record_references` | What refers to a record (`table`, `sys_id`): every reference, list and document id field the dictionary says can hold it. `where: "configuration"` searches customizations, `scripts` their scripts too. Stops after 45 seconds. `PARTIAL` in the result means something was not searched. | read |
+| `list_deleted_records` | Deletions, newest first (`table`, `deleted_by`, `since`, `limit`), whether each record exists again and whether its cascade can be restored. | read, admin role |
+| `restore_deleted_record` | Restore one (`table`, `sys_id`) with its sys_id; `with_related` also restores what its delete took with it, when the delete recorded that. | write, and execute without `with_related`; admin role |
+| `list_record_versions` | Versions of a customization (`table`, `sys_id`, `limit`) and the update sets it is captured in; `compare` shows what changed since that version. | read |
+| `revert_record_version` | Go back to a `version` (number or sys_id; without one, the newest installed one). Captured in the user's current update set. | execute, write |
+| `get_record_history` | Field changes from the audit log (`field`, `since`, `limit`), also for a deleted record; `journal` returns comments and work notes. | read |
+
+`restore_deleted_record` and `revert_record_version` change nothing without `confirm`: they return a plan and the value to confirm it with. The value names exactly that plan, so when the record changed meanwhile the plan has to be shown again. Success is read back. An unknown outcome says so and names what to look at; never repeat the call to find out.
+
 ## query_delete_records
 
 Find records matching an encoded query and delete them in bulk. Supports dry-run mode.
@@ -3576,7 +3589,8 @@ Find records matching an encoded query and delete them in bulk. Supports dry-run
 | `table` | string | **Yes** | — | The table to delete records from. |
 | `query` | string | **Yes** | — | Encoded query to find records. |
 | `confirm` | boolean | No | `false` | `false` = dry-run, `true` = execute deletes. |
-| `limit` | number | No | — | Maximum records to delete. |
+| `limit` | number | No | `200` | Maximum records to delete, at most 10000. |
+| `preview_cascade` | boolean | No | `false` | In a dry run, also show what the delete would take with it, by table (the platform's estimate). Creates and removes a preview job that is never run. |
 
 ### Example Usage
 
