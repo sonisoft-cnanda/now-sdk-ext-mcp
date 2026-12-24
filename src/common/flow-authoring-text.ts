@@ -100,12 +100,16 @@ export function jsonObject(description: string) {
     .describe(description);
 }
 
-/** Export masks are not round-trippable values. Inspect JSON values, never echo caller-controlled paths or content. */
+/**
+ * Refuses any string that contains the placeholder, not only one equal to it: results mask inside text too (an encoded
+ * field map's `user_password=[redacted]`, a `token: [redacted]` in a note), and that would be saved as it is.
+ * Export masks are not round-trippable values. Inspect JSON values, never echo caller-controlled paths or content.
+ */
 export function redactedInputRefusal(tool: string, kind: "manifest" | "definition", document: Record<string, unknown>) {
   const pending: unknown[] = [document];
   while (pending.length) {
     const value = pending.pop();
-    if (value === REDACTED) {
+    if (typeof value === "string" && value.includes(REDACTED)) {
       const remedy = kind === "manifest" ? "Replace or omit masked values" : "Replace masked values in the full definition";
       return failure([`Error (${tool}): invalid_input: the ${kind} contains a ${REDACTED} placeholder. ${remedy} before retrying. Nothing was sent.`]);
     }

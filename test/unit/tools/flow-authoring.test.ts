@@ -579,6 +579,16 @@ describe('structured credential redaction', () => {
     expect(text).toContain('3 credential-like value(s)')
   })
 
+  it.each([['plan_flow_update', {}], ['update_flow', { preview: true }]])('%s masks a changed field map that holds a credential field, as the real planner reports it', async (tool, args) => {
+    const plan = await planFlowUpdate({ id: F, name: 'Flow', type: 'flow', scope: 'global', triggerInstances: [], actionInstances: [{ id: R, order: '1', uiUniqueIdentifier: 'ui-1',
+      actionTypeSysId: V, actionType: { name: 'Create Record' }, inputs: [{ name: 'values', parameter: { type: 'template_value' }, value: 'name=Bob^user_password=old-SYNTH-7' }] }] },
+      { actions: [{ order: 1, inputs: { values: { name: 'Al', user_password: 'new-SYNTH-8' } } }] })
+    updater.updateFlowFromManifest.mockResolvedValue({ ...(CASES[1].ok as any), changes: plan.changes, plan })
+    const { text } = await call(tool, { flow: F, manifest: { actions: [] }, ...args })
+    expect(text).not.toContain('SYNTH')
+    expect((fenced(text) as any).changes[0]).toMatchObject({ input: 'values', before: '[redacted]', after: '[redacted]' })
+  })
+
   it('test_subflow shows no output value when core classified nothing', async () => {
     tester.testSubflow.mockResolvedValue({ ...(CASES[12].ok as any), outputs: { note: { value: 'x-SYNTH' } } })
     const { text } = await call('test_subflow', { flow: F, wait: true })
@@ -589,10 +599,12 @@ describe('structured credential redaction', () => {
     ['create_flow', { update_set: SET }], ['create_flow', { update_set: SET, dry_run: true }], ['plan_flow_update', { flow: F }],
     ['update_flow', { flow: F, preview: true }], ['update_flow', { flow: F, update_set: SET }],
   ])('%s %j refuses a manifest with a [redacted] placeholder before connecting', async (tool, args) => {
-    const r = await call(tool, { ...args, manifest: { ...manifest, actions: [{ type: 'Log', inputs: { pin: '[redacted]' } }] } })
-    expect(r.isError).toBe(true)
-    expect(r.text).toContain('contains a [redacted] placeholder')
-    expect(r.text).toContain('Nothing was sent')
+    for (const value of ['[redacted]', 'name=Bob^user_password=[redacted]^name=Al', 'token: [redacted] in a note']) {
+      const r = await call(tool, { ...args, manifest: { ...manifest, actions: [{ type: 'Log', inputs: { values: value } }] } })
+      expect(r.isError).toBe(true)
+      expect(r.text).toContain('contains a [redacted] placeholder')
+      expect(r.text).toContain('Nothing was sent')
+    }
     expect(mockWithConnectionRetry).not.toHaveBeenCalled()
   })
 
