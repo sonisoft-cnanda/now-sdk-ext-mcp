@@ -38,7 +38,7 @@ export const updateSetParam = z
   .string()
   .regex(SYS_ID, "a 32-character sys_id")
   .optional()
-  .describe(`The update set you expect this change to be captured in. ${updateSetText}`);
+  .describe(`Optional preflight check. If omitted, the tool does not compare the current set with an expected ID before writing. ${updateSetText}`);
 
 const SCRIPT_VALUE = /javascript\s*:/i;
 const QUERY_BREAK = /[\^\p{Cc}]/u;
@@ -311,6 +311,6 @@ export async function expectedUpdateSetRefusal(sn: ServiceNowInstance, expected:
   if (context.intended.sysId === expected) return undefined;
   return (
     `the current update set is ${clean(context.intended.name)} (${clean(context.intended.sysId)}), not ${expected}. ` +
-    "Nothing was written. Select the set you meant with set_current_update_set (this tool never switches it), or drop update_set."
+    "Nothing was written. Confirm the intended update set with the user before proceeding. This tool never switches it."
   );
 }

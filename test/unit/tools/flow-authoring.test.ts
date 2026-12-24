@@ -29,10 +29,10 @@ class CoreError extends Error { constructor(public code: string, message: string
 // The real key classifier and message redactor: redaction of structured results is tested against what core treats as a secret.
 const realRedact = await import('@sonisoft/now-sdk-ext-core/dist/util/redact.js')
 // The real offline planner: the change entries a subflow input update produces are tested in core's own shape.
-const { planFlowUpdate } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowUpdatePlanner.js')
+const { planFlowUpdate, maskSensitiveChanges } = await import('@sonisoft/now-sdk-ext-core/dist/sn/flow/FlowUpdatePlanner.js')
 
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
-  isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
+  maskSensitiveChanges, isSecretKey: realRedact.isSecretKey, REDACTED: realRedact.REDACTED,
   FlowAuthoringManager: ctor(authoring), FlowManifestUpdater: ctor(updater), FlowUpdater: ctor(flowUpdater), FlowManifestExporter: ctor(exporter),
   FlowPublisher: ctor(publisher), FlowHealth: ctor(health), FlowWhy: ctor(why), FlowExecutionReporter: ctor(reporter),
   FlowRecordTester: ctor(tester), FlowExecutionSettings: ctor(settings), FlowCopier: ctor(copier), FlowRemover: ctor(remover),
@@ -55,18 +55,12 @@ const captured = { status: 'captured', flowSysId: F, updateSetSysId: SET, expect
 const version = { sysId: V, flow: F, type: 'Autosave', createdOn: '', updatedOn: '' }
 const manifest = { name: 'P1 note', scope: 'global', trigger: { type: 'record_create', table: 'incident', condition: 'priority=1' }, actions: [] }
 const flowRow = { sysId: F, name: 'P1 note', status: 'draft', active: false }
-// The saved definition plan_flow_update and update_flow read for the field types of the changed inputs.
-const savedFlow = { success: true, id: F, scope: 'global', inputs: [], outputs: [],
-  triggerInstances: [{ id: R, inputs: [{ name: 'condition', value: { value: 'priority=1' }, parameter: { type: 'conditions' } }] }],
-  actionInstances: [{ id: V, order: '3', uiUniqueIdentifier: 'u3', inputs: [{ name: 'message', value: { value: 'hello' }, parameter: { type: 'string' } }] }] }
-
 let server: McpServer, client: Client
 beforeEach(async () => {
   jest.clearAllMocks()
   mockWithConnectionRetry.mockImplementation(async (_a: any, op: any) => op({}))
   capture.resolveContext.mockResolvedValue(context)
   flowUpdater.resolveTarget.mockResolvedValue({ sysId: F, name: 'P1 note', scope: 'global', type: 'flow', active: false, status: 'draft', draft: true })
-  authoring.readFlowDefinition.mockResolvedValue(savedFlow)
   server = new McpServer({ name: 't', version: '1' })
   for (const [n, r] of Object.entries(tools)) if (n.startsWith('register')) (r as (s: McpServer) => void)(server)
   const [c, s] = InMemoryTransport.createLinkedPair(); await server.connect(s)
@@ -556,7 +550,7 @@ describe('structured credential redaction', () => {
 
   // The shapes core's FlowUpdatePlanner gives a change: {component, order, type, input, before, after}.
   const coreChanges = [
-    { component: 'action', order: 1, type: 'REST Step', input: 'password', before: 'old-SYNTH-1', after: 'new-SYNTH-2' },
+    { component: 'action', order: 1, type: 'REST Step', input: 'password', sensitive: true, before: 'old-SYNTH-1', after: 'new-SYNTH-2' },
     { component: 'subflow', order: 2, type: 'Login', input: 'client_secret', before: { value: 'old-SYNTH-3' }, after: 'new-SYNTH-4' },
     { component: 'input', input: 'api_key', before: 'old-SYNTH-5', after: 'new-SYNTH-6' },
     { component: 'action', order: 3, type: 'Log', input: 'message', before: 'hello', after: 'bye' },
@@ -565,7 +559,7 @@ describe('structured credential redaction', () => {
   const checkChanges = (text: string) => {
     for (const v of secrets) expect(text).not.toContain(v)
     const doc: any = fenced(text)
-    expect(doc.changes[0]).toEqual({ component: 'action', order: 1, type: 'REST Step', input: 'password', before: '[redacted]', after: '[redacted]' })
+    expect(doc.changes[0]).toEqual({ component: 'action', order: 1, type: 'REST Step', input: 'password', sensitive: true, before: '[redacted]', after: '[redacted]' })
     expect(doc.changes[1].before).toBe('[redacted]')
     expect(doc.changes[2]).toEqual({ component: 'input', input: 'api_key', before: '[redacted]', after: '[redacted]' })
     expect(doc.changes[3]).toEqual(coreChanges[3])
@@ -611,7 +605,7 @@ describe('structured credential redaction', () => {
     expect(text).not.toContain('old-SYNTH-10')
     const doc: any = fenced(text)
     expect(doc.changes).toEqual([
-      { component: 'input', input: 'pin', before: '[redacted]', after: '[redacted]' },
+      { component: 'input', input: 'pin', sensitive: true, before: '[redacted]', after: '[redacted]' },
       { component: 'input', input: 'count', before: '3', after: '5' },
     ])
     expect(text).toContain('2 credential-like value(s)')
@@ -619,18 +613,16 @@ describe('structured credential redaction', () => {
 
   it('the real planner gives a label-only change of a password input its saved default (the shape this guards)', async () => {
     const plan = await planFlowUpdate(subflowDefinition('PIN'), labelOnly)
-    expect(plan.changes[0]).toEqual({ component: 'input', input: 'pin', before: 'old-SYNTH-10', after: 'old-SYNTH-10' })
+    expect(plan.changes[0]).toEqual({ component: 'input', input: 'pin', sensitive: true, before: 'old-SYNTH-10', after: 'old-SYNTH-10' })
   })
 
   it('plan_flow_update never shows the saved default of a password input whose label alone changes', async () => {
-    authoring.readFlowDefinition.mockResolvedValue({ success: true, ...subflowDefinition('PIN') })
     updater.updateFlowFromManifest.mockImplementation(planned)
     checkSubflowInputs((await call('plan_flow_update', { flow: F, manifest: labelOnly })).text)
   })
 
   it.each([['a preview', { preview: true }], ['a write', { update_set: SET }]] as const)(
     'update_flow never shows the saved default of a password input whose label alone changes (%s)', async (_what, extra) => {
-      authoring.readFlowDefinition.mockResolvedValue({ success: true, ...subflowDefinition('PIN') })
       updater.updateFlowFromManifest.mockImplementation(planned)
       const { text, isError } = await call('update_flow', { flow: F, manifest: labelOnly, ...extra })
       expect(isError).toBe(false)
@@ -639,13 +631,13 @@ describe('structured credential redaction', () => {
 
   it('masks a subflow input change whose field type is not known, and keeps a deleted field\'s id', async () => {
     updater.updateFlowFromManifest.mockResolvedValue({ ...(CASES[1].ok as any), changes: [
-      { component: 'output', input: 'code', before: 'old-SYNTH-11', after: 'new-SYNTH-12' },
+      { component: 'output', input: 'code', sensitive: true, before: 'old-SYNTH-11', after: 'new-SYNTH-12' },
       { component: 'input', input: 'gone', before: R, after: null },
     ], plan: { patch: { flowId: F, inputs: { delete: [R] } }, reduced: { deleteInputs: ['gone'] } } })
     const { text } = await call('plan_flow_update', { flow: F, manifest: { deleteInputs: ['gone'] } })
     expect(text).not.toContain('SYNTH-1')
     expect(fenced(text).changes).toEqual([
-      { component: 'output', input: 'code', before: '[redacted]', after: '[redacted]' },
+      { component: 'output', input: 'code', sensitive: true, before: '[redacted]', after: '[redacted]' },
       { component: 'input', input: 'gone', before: R, after: null },
     ])
   })
@@ -654,32 +646,26 @@ describe('structured credential redaction', () => {
   const retyped = { inputs: [{ name: 'pin', type: 'string', type_label: 'String' }] }
   it('the real planner carries the saved default of a password input over a type change without a default', async () => {
     const plan = await planFlowUpdate(subflowDefinition('PIN'), retyped)
-    expect(plan.changes).toEqual([{ component: 'input', input: 'pin', before: 'old-SYNTH-10', after: 'old-SYNTH-10' }])
+    expect(plan.changes).toEqual([{ component: 'input', input: 'pin', sensitive: true, before: 'old-SYNTH-10', after: 'old-SYNTH-10' }])
   })
 
-  it.each([['read', true], ['not readable', false]] as const)(
-    'never shows a password input\'s saved default carried over a type change to string (saved definition %s)', async (_what, readable) => {
-      if (readable) authoring.readFlowDefinition.mockResolvedValue({ success: true, ...subflowDefinition('PIN') })
-      else authoring.readFlowDefinition.mockRejectedValue(new Error('Flow read failed'))
-      updater.updateFlowFromManifest.mockImplementation(planned)
-      for (const [tool, extra] of [['plan_flow_update', {}], ['update_flow', { update_set: SET }]] as const) {
-        const { text, isError } = await call(tool, { flow: F, manifest: retyped, ...extra })
-        expect(isError).toBe(false)
-        expect(text).not.toContain('old-SYNTH-10')
-        expect(fenced(text).changes).toEqual([{ component: 'input', input: 'pin', before: '[redacted]', after: '[redacted]' }])
-      }
-    })
-
-  it('shows the default the manifest gives with a type change, never the saved one', async () => {
+  const modes = [['plan_flow_update', {}], ['update_flow', { preview: true }], ['update_flow', { update_set: SET }]] as const
+  it.each(modes)('%s masks both sides of a password retype even with a new plain default (%j)', async (tool, extra) => {
     updater.updateFlowFromManifest.mockImplementation(planned)
-    const { text } = await call('plan_flow_update', { flow: F, manifest: { inputs: [{ name: 'pin', type: 'string', type_label: 'String', defaultValue: 'plain-1' }] } })
-    expect(text).not.toContain('old-SYNTH-10')
-    expect(fenced(text).changes).toEqual([{ component: 'input', input: 'pin', before: '[redacted]', after: 'plain-1' }])
+    for (const input of [retyped.inputs[0], { ...retyped.inputs[0], defaultValue: 'plain-1' }]) {
+      const { text, isError } = await call(tool, { flow: F, manifest: { inputs: [input] }, ...extra })
+      expect(isError).toBe(false)
+      expect(text).not.toContain('old-SYNTH-10')
+      expect(text).not.toContain('plain-1')
+      expect(fenced(text).changes).toEqual([{ component: 'input', input: 'pin', sensitive: true, before: '[redacted]', after: '[redacted]' }])
+      expect(text).toContain('2 credential-like value(s)')
+    }
   })
 
   // A saved flow whose action and subflow steps have a password2 input under a neutral name.
   const stepDefinition = () => ({
-    id: F, name: 'Flow', type: 'flow', scope: 'global', status: 'draft', inputs: [], outputs: [], flowLogicInstances: [], flowVariables: [], triggerInstances: [],
+    id: F, name: 'Flow', type: 'flow', scope: 'global', status: 'draft', inputs: [], outputs: [], flowLogicInstances: [], flowVariables: [],
+    triggerInstances: [{ id: CTX, inputs: [{ name: 'region', value: { value: 'trigger-SYNTH-24' }, parameter: { type: 'password2' } }] }],
     actionInstances: [{ id: V, order: '1', uiUniqueIdentifier: 'u1', parent: '', actionTypeSysId: CTX, actionType: { name: 'Login', id: CTX },
       inputs: [{ name: 'pin', value: { value: 'demo-SYNTH-20' }, displayValue: { value: 'demo-SYNTH-20' }, parameter: { type: 'password2' } },
         { name: 'log_level', value: { value: 'info' }, displayValue: { value: 'info' }, parameter: { type: 'choice' } }] }],
@@ -687,7 +673,7 @@ describe('structured credential redaction', () => {
       inputs: [{ id: 'i1', name: 'code', value: { value: 'sub-SYNTH-21' }, displayValue: { value: 'sub-SYNTH-21' }, parameter: { type: 'password2' } },
         { id: 'i2', name: 'note', value: { value: 'n1' }, displayValue: { value: 'n1' }, parameter: { type: 'string' } }] }],
   })
-  const stepManifest = { actions: [{ order: 1, inputs: { pin: 'new-SYNTH-22', log_level: 'warn' } }], subflows: [{ order: 2, inputs: { code: 'new-SYNTH-23', note: 'n2' } }] }
+  const stepManifest = { trigger: { inputs: { region: 'new-SYNTH-25' } }, actions: [{ order: 1, inputs: { pin: 'new-SYNTH-22', log_level: 'warn' } }], subflows: [{ order: 2, inputs: { code: 'new-SYNTH-23', note: 'n2' } }] }
   const plannedSteps = async (_flow: unknown, m: unknown, options: any) => {
     const plan = await planFlowUpdate(stepDefinition(), m)
     const base = { flow: { ...flowRow, name: 'Flow' }, unchanged: plan.unchanged, warnings: [], changes: plan.changes, keptSteps: plan.keptSteps, keptValues: plan.keptValues, plan }
@@ -695,54 +681,39 @@ describe('structured credential redaction', () => {
       ? { ...base, preview: true, version: null, lock: 'not_acquired' }
       : { ...base, preview: false, version, lock: 'released', captureContext: context, capture: captured, definition: stepDefinition() }
   }
-  const stepSecrets = ['demo-SYNTH-20', 'sub-SYNTH-21', 'new-SYNTH-22', 'new-SYNTH-23']
+  const stepSecrets = ['demo-SYNTH-20', 'sub-SYNTH-21', 'new-SYNTH-22', 'new-SYNTH-23', 'trigger-SYNTH-24', 'new-SYNTH-25']
 
   it('the real planner gives a password step input\'s saved value as before (the shape this guards)', async () => {
     const plan = await planFlowUpdate(stepDefinition(), stepManifest)
     expect(plan.changes).toEqual([
-      { component: 'action', order: 1, type: 'Login', input: 'pin', before: 'demo-SYNTH-20', after: 'new-SYNTH-22' },
+      { component: 'trigger', input: 'region', sensitive: true, before: 'trigger-SYNTH-24', after: 'new-SYNTH-25' },
+      { component: 'action', order: 1, type: 'Login', input: 'pin', sensitive: true, before: 'demo-SYNTH-20', after: 'new-SYNTH-22' },
       { component: 'action', order: 1, type: 'Login', input: 'log_level', before: 'info', after: 'warn' },
-      { component: 'subflow', order: 2, type: 'Sub', input: 'code', before: 'sub-SYNTH-21', after: 'new-SYNTH-23' },
+      { component: 'subflow', order: 2, type: 'Sub', input: 'code', sensitive: true, before: 'sub-SYNTH-21', after: 'new-SYNTH-23' },
       { component: 'subflow', order: 2, type: 'Sub', input: 'note', before: 'n1', after: 'n2' },
     ])
   })
 
-  it.each([['plan_flow_update', {}], ['update_flow', { preview: true }], ['update_flow', { update_set: SET }]] as const)(
-    '%s masks a password-typed step input under a neutral name and shows an ordinary one (%j)', async (tool, extra) => {
-      authoring.readFlowDefinition.mockResolvedValue({ success: true, ...stepDefinition() })
+  it.each(modes)(
+    '%s uses planned trigger and action sensitivity even if a separate read would see a stale revision (%j)', async (tool, extra) => {
+      const stale = stepDefinition()
+      stale.triggerInstances[0].inputs[0].parameter.type = 'string'
+      stale.actionInstances[0].inputs[0].parameter.type = 'string'
+      authoring.readFlowDefinition.mockResolvedValue({ success: true, ...stale })
       updater.updateFlowFromManifest.mockImplementation(plannedSteps)
       const { text, isError } = await call(tool, { flow: F, manifest: stepManifest, ...extra })
       expect(isError).toBe(false)
       for (const v of stepSecrets) expect(text).not.toContain(v)
       expect(fenced(text).changes).toEqual([
-        { component: 'action', order: 1, type: 'Login', input: 'pin', before: '[redacted]', after: '[redacted]' },
+        { component: 'trigger', input: 'region', sensitive: true, before: '[redacted]', after: '[redacted]' },
+        { component: 'action', order: 1, type: 'Login', input: 'pin', sensitive: true, before: '[redacted]', after: '[redacted]' },
         { component: 'action', order: 1, type: 'Login', input: 'log_level', before: 'info', after: 'warn' },
-        { component: 'subflow', order: 2, type: 'Sub', input: 'code', before: '[redacted]', after: '[redacted]' },
+        { component: 'subflow', order: 2, type: 'Sub', input: 'code', sensitive: true, before: '[redacted]', after: '[redacted]' },
         { component: 'subflow', order: 2, type: 'Sub', input: 'note', before: 'n1', after: 'n2' },
       ])
-      expect(text).toContain('4 credential-like value(s)')
-      // The saved definition is read once, with the flow's scope.
-      expect(flowUpdater.resolveTarget).toHaveBeenCalledWith(F)
-      expect(authoring.readFlowDefinition).toHaveBeenCalledTimes(1)
-      expect(authoring.readFlowDefinition).toHaveBeenCalledWith(F, 'global')
-    })
-
-  it.each([['fails', () => authoring.readFlowDefinition.mockRejectedValue(new Error('Flow read failed'))],
-    ['is refused by policy', () => authoring.readFlowDefinition.mockRejectedValue(new PolicyRefusal('not permitted (NEX_POLICY_DENY)'))],
-    ['returns no definition', () => authoring.readFlowDefinition.mockResolvedValue({ success: false })],
-    ['cannot resolve the flow', () => flowUpdater.resolveTarget.mockRejectedValue(new CoreError('flow_not_found', 'no row'))]] as const)(
-    'when the saved definition read %s, action step input values are masked and the plan is still returned', async (_what, arrange) => {
-      arrange()
-      updater.updateFlowFromManifest.mockImplementation(plannedSteps)
-      const { text, isError } = await call('plan_flow_update', { flow: F, manifest: stepManifest })
-      expect(isError).toBe(false)
-      for (const v of stepSecrets) expect(text).not.toContain(v)
-      const changes: any[] = (fenced(text) as any).changes
-      expect(changes.map((c) => [c.input, c.before, c.after])).toEqual([
-        ['pin', '[redacted]', '[redacted]'], ['log_level', '[redacted]', '[redacted]'], ['code', '[redacted]', '[redacted]'],
-        // A subflow step's update in the patch carries each input's type (copied from the saved step).
-        ['note', 'n1', 'n2'],
-      ])
+      expect(text).toContain('6 credential-like value(s)')
+      expect(flowUpdater.resolveTarget).not.toHaveBeenCalled()
+      expect(authoring.readFlowDefinition).not.toHaveBeenCalled()
     })
 
   it('keeps a change to a step itself (insert, delete, parent) and an empty value', async () => {

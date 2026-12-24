@@ -12,13 +12,12 @@ import {
   FlowRecordTester,
   FlowRemover,
   FlowSafeEdit,
-  FlowUpdater,
   FlowWhy,
+  maskSensitiveChanges,
   redactMessage,
   toCreateManifest,
   type CreateFlowFromManifestResult,
   type FlowCheck,
-  type FlowDefinitionReadResult,
   type FlowManifest,
   type FlowManifestUpdateResult,
   type FlowTestOutcome,
@@ -27,7 +26,7 @@ import {
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, fenceData, text } from "../common/tool-text.js";
-import { jsonBlock, maskFlowChanges, redactStructured } from "../common/structured-redaction.js";
+import { jsonBlock, redactStructured } from "../common/structured-redaction.js";
 import {
   QUERY_SAFE_NAME,
   RECORD_IDENTIFIER,
@@ -174,35 +173,12 @@ export function registerCreateFlowTool(server: McpServer): void {
 
 // ---------------------------------------------------------------- update
 
-type ServiceNowConnection = Parameters<Parameters<typeof withConnectionRetry>[1]>[0];
-
-/**
- * The flow's saved definition, read once (READ_ONLY GETs: the flow's sys_hub_flow row for its scope, then
- * readFlowDefinition) so the planned changes can be masked by field type: core's change entries carry no type. A
- * failed or refused read gives undefined, and then a step input value is masked unless the plan's patch carries its type;
- * it never fails the tool.
- */
-async function savedDefinition(sn: ServiceNowConnection, flow: string): Promise<FlowDefinitionReadResult | undefined> {
-  try {
-    const target = await new FlowUpdater(sn).resolveTarget(flow);
-    const read = await new FlowAuthoringManager(sn).readFlowDefinition(target.sysId, target.scope);
-    return read?.success ? read : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function planBlock(result: FlowManifestUpdateResult, saved: FlowDefinitionReadResult | undefined): string {
-  // core's change entries carry no field type: mask password-typed (or untyped) values first.
-  const changes = maskFlowChanges({
-    changes: result.changes as unknown as Record<string, unknown>[],
-    plan: result.plan,
-    definition: result.definition,
-    saved,
-  });
-  return jsonBlock({ changes: changes.value, keptSteps: result.keptSteps, keptValues: result.keptValues }, "Planned changes", {
+function planBlock(result: FlowManifestUpdateResult): string {
+  // Only the planner saw the exact revision behind these values. It masks both sides of each sensitive change.
+  const changes = maskSensitiveChanges(result.changes);
+  return jsonBlock({ changes, keptSteps: result.keptSteps, keptValues: result.keptValues }, "Planned changes", {
     indent: 1,
-    alreadyRedacted: changes.redacted,
+    alreadyRedacted: changes.filter((change) => change.sensitive).length * 2,
     narrower: "a smaller manifest",
   });
 }
@@ -213,7 +189,7 @@ const updateDescriptionCommon =
   "name or type) keeps the steps it leaves out (listed as kept) and deletes only steps named in deleteSteps (by order). " +
   "Changing the trigger type, a logic block's values group in place, or existing flow variables is refused. A published or " +
   "active flow is refused unless allow_published: true, which edits only its working definition: what runs does not change " +
-  "until publish_flow.";
+  "until publish_flow. Sensitive changes show [redacted] for both before and after.";
 
 export function registerPlanFlowUpdateTool(server: McpServer): void {
   server.registerTool(
@@ -235,20 +211,15 @@ export function registerPlanFlowUpdateTool(server: McpServer): void {
       const refusal = manifestRefusal("plan_flow_update", manifest);
       if (refusal) return refusal;
       try {
-        const { result, saved } = await withConnectionRetry(instance, async (sn) => {
-          // The saved definition the plan is made against, for the field types of the changed inputs.
-          const saved = await savedDefinition(sn, flow);
-          return {
-            result: await new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, { preview: true, allowPublished: allow_published === true }),
-            saved,
-          };
-        });
+        const result = await withConnectionRetry(instance, (sn) =>
+          new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, { preview: true, allowPublished: allow_published === true })
+        );
         return text([
           `Plan for ${clean(result.flow.name)} (${clean(result.flow.sysId)}, ${clean(result.flow.status)}${result.flow.active ? ", active" : ""}): ` +
             (result.unchanged ? "no differences, update_flow would write nothing." : `${result.changes.length} change(s).`) +
             " Nothing was locked or written.",
           ...warningLines(result.warnings),
-          planBlock(result, saved),
+          planBlock(result),
         ]);
       } catch (error) {
         return failureFor("plan_flow_update", error);
@@ -298,31 +269,26 @@ export function registerUpdateFlowTool(server: McpServer): void {
       const refusal = manifestRefusal("update_flow", manifest);
       if (refusal) return refusal;
       try {
-        const out = await withConnectionRetry<Guarded<{ updated: FlowManifestUpdateResult; saved?: FlowDefinitionReadResult }>>(
+        const out = await withConnectionRetry<Guarded<FlowManifestUpdateResult>>(
           instance,
           async (sn) => {
             const refused = preview ? undefined : await expectedUpdateSetRefusal(sn, update_set);
             if (refused) return { refused };
-            // Read before the write: the definition the plan is made against (a write can shift step orders).
-            const saved = await savedDefinition(sn, flow);
             return {
-              result: {
-                updated: await new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, {
-                  preview: preview === true,
-                  allowPublished: allow_published === true,
-                }),
-                saved,
-              },
+              result: await new FlowManifestUpdater(sn).updateFlowFromManifest(flow, manifest, {
+                preview: preview === true,
+                allowPublished: allow_published === true,
+              }),
             };
           },
           { retry: false }
         );
         if ("refused" in out) return failure([`Error (update_flow): ${out.refused}`]);
-        const { updated: result, saved } = out.result;
+        const result = out.result;
         const name = `${clean(result.flow.name)} (${clean(result.flow.sysId)})`;
         if (result.unchanged) return text([`No differences for ${name}: nothing was locked or written.`, ...warningLines(result.warnings)]);
         if (result.preview) {
-          return text([`Preview for ${name}: ${result.changes.length} change(s). Nothing was locked or written.`, ...warningLines(result.warnings), planBlock(result, saved)]);
+          return text([`Preview for ${name}: ${result.changes.length} change(s). Nothing was locked or written.`, ...warningLines(result.warnings), planBlock(result)]);
         }
         const runtime = result.runtime
           ? [
@@ -339,7 +305,7 @@ export function registerUpdateFlowTool(server: McpServer): void {
           ...runtime,
           ...captureLines(result.capture, result.captureContext),
           ...warningLines(result.warnings),
-          planBlock(result, saved),
+          planBlock(result),
         ]);
       } catch (error) {
         return failureFor("update_flow", error, { mayHaveWritten: preview !== true });
