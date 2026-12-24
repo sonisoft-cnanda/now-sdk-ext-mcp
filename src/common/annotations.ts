@@ -176,6 +176,17 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     // Reverts records with the platform's own worker; it runs no script, so it needs no execute.
     rollback_script_execution: OVERWRITE_ONCE,
 
+    // ---- record recovery
+    list_deleted_records: READ,
+    find_record_references: READ,
+    list_record_versions: READ,
+    get_record_history: READ,
+    // With related records the platform's worker does it, which is a write; the record alone takes a script, and core
+    // then asks for execute as well.
+    restore_deleted_record: CREATE,
+    // One guarded script that overwrites the customization.
+    revert_record_version: ARBITRARY,
+
     // ---- flows: running one executes whatever the flow author wrote.
     execute_flow: ARBITRARY,
     execute_subflow: ARBITRARY,

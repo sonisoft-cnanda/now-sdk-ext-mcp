@@ -3,6 +3,7 @@ import { z } from "zod";
 import { QueryBatchOperations } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { progressReporter } from "../common/progress.js";
+import { cleanMessage } from "../common/tool-text.js";
 import { annotationsFor } from "../common/annotations.js";
 
 /**
@@ -149,7 +150,7 @@ export function registerQueryDeleteRecordsTool(server: McpServer): void {
         "would be deleted WITHOUT making changes, then set confirm=true to execute.\n\n" +
         "IMPORTANT: When confirm=true, this PERMANENTLY DELETES records on the ServiceNow " +
         "instance. Always run a dry-run first to verify the match count before committing. " +
-        "This operation cannot be undone.",
+        "This operation cannot be undone. Set preview_cascade in the dry run to see what else would be deleted.",
       inputSchema: {
         instance: z
           .string()
@@ -183,11 +184,18 @@ export function registerQueryDeleteRecordsTool(server: McpServer): void {
           .min(1)
           .optional()
           .describe(
-            "Maximum number of records to delete. If omitted, deletes all matches."
+            "Maximum number of records to delete, 200 if omitted (at most 10000)."
+          ),
+        preview_cascade: z
+          .boolean()
+          .default(false)
+          .describe(
+            "In a dry run, also show what the delete would take with it, by table (the platform's own estimate). " +
+              "Creates and removes a preview job, which is never run. Ignored with confirm=true."
           ),
       },
     },
-    async ({ instance, table, query, confirm, limit }, extra) => {
+    async ({ instance, table, query, confirm, limit, preview_cascade }, extra) => {
       try {
         const onProgress = progressReporter(extra);
         const result = await withConnectionRetry(
@@ -199,6 +207,7 @@ export function registerQueryDeleteRecordsTool(server: McpServer): void {
               query,
               confirm,
               limit,
+              ...(preview_cascade ? { previewCascade: true } : {}),
               onProgress,
             });
           }
@@ -210,6 +219,14 @@ export function registerQueryDeleteRecordsTool(server: McpServer): void {
           lines.push(`Table: ${table}`);
           lines.push(`Query: ${query}`);
           lines.push(`Records that would be deleted: ${result.matchCount}`);
+          if (result.cascade) {
+            const { tables, moreLevels, job } = result.cascade;
+            lines.push(`In all, with what the delete takes with it (an estimate, for every match): ${tables.map((t) => `${t.table} ${t.count}`).join(", ")}.`);
+            if (moreLevels) lines.push("The platform reports deeper levels that it did not count.");
+            if (job.status !== "deleted") lines.push(`LEFT BEHIND: preview job ${job.number} (sys_dm_delete ${job.sysId}); tell the user to remove it.`);
+          } else if (result.cascadeError) {
+            lines.push(`What else would be deleted is UNKNOWN: ${cleanMessage(result.cascadeError)}`);
+          }
           lines.push("");
           lines.push(
             "No records were deleted. Set confirm=true to execute the deletion."

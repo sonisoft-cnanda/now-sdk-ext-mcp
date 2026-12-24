@@ -152,6 +152,14 @@ import {
   registerListPluginsTool,
 } from "../tools/discovery.js";
 import {
+  registerListDeletedRecordsTool,
+  registerRestoreDeletedRecordTool,
+  registerFindRecordReferencesTool,
+  registerListRecordVersionsTool,
+  registerRevertRecordVersionTool,
+  registerGetRecordHistoryTool,
+} from "../tools/record-recovery.js";
+import {
   registerPreviewScriptRollbackTool,
   registerRollbackScriptExecutionTool,
   registerRunFixScriptTool,
@@ -377,6 +385,13 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   preview_script_rollback: registerPreviewScriptRollbackTool,
   rollback_script_execution: registerRollbackScriptExecutionTool,
   run_fix_script: registerRunFixScriptTool,
+  // ---- record-recovery
+  list_deleted_records: registerListDeletedRecordsTool,
+  restore_deleted_record: registerRestoreDeletedRecordTool,
+  find_record_references: registerFindRecordReferencesTool,
+  list_record_versions: registerListRecordVersionsTool,
+  revert_record_version: registerRevertRecordVersionTool,
+  get_record_history: registerGetRecordHistoryTool,
   // ---- find-atf-tests
   find_atf_tests: registerFindAtfTestsTool,
   // ---- flow
