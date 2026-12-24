@@ -966,14 +966,15 @@ function formatFlowExecutionDetails(result: FlowContextDetailsResult): string {
 
 function mapLogLevel(level: string): string {
   switch (level) {
+    // The choices of sys_flow_log.level, read on an instance: 2 is the error, not -1.
     case "-1":
-      return "ERROR";
+      return "DEBUG";
+    case "0":
+      return "INFO ";
     case "1":
       return "WARN ";
     case "2":
-      return "INFO ";
-    case "3":
-      return "DEBUG";
+      return "ERROR";
     default:
       return `L${level}  `;
   }

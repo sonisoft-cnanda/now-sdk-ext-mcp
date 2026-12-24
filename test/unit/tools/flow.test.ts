@@ -760,7 +760,7 @@ describe('get_flow_logs tool', () => {
         entries: [
           {
             sysId: 'log001',
-            level: '2',
+            level: '0',
             message: 'Record created: INC0001234',
             action: 'action.create_record',
             operation: 'create',
@@ -770,7 +770,7 @@ describe('get_flow_logs tool', () => {
           },
           {
             sysId: 'log002',
-            level: '-1',
+            level: '2',
             message: 'Failed to send notification: no recipients',
             action: 'action.send_email',
             operation: 'execute',
@@ -791,10 +791,9 @@ describe('get_flow_logs tool', () => {
       expect(text).toContain('=== Flow Execution Logs ===')
       expect(text).toContain(`Context ID: ${MOCK_CONTEXT_ID}`)
       expect(text).toContain('Entries: 2')
-      expect(text).toContain('INFO ')
-      expect(text).toContain('Record created: INC0001234')
-      expect(text).toContain('ERROR')
-      expect(text).toContain('Failed to send notification')
+      // Which entry has which level: the choices of sys_flow_log.level have 2 as the error.
+      expect(text).toMatch(/INFO [^\n]*Record created: INC0001234/)
+      expect(text).toMatch(/ERROR[^\n]*Failed to send notification/)
     })
 
     it('should show empty message when entries array is empty', async () => {

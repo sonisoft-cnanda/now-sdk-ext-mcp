@@ -380,7 +380,7 @@ Use this for general-purpose data retrieval from any table (incident, sys_user, 
 | `limit` | number | No | `20` | Maximum number of records to return (1-1000). |
 | `display_value` | boolean | No | `false` | When true, returns display values instead of internal values for reference and choice fields. |
 | `offset` | number | No | `0` | Skip this many matching records: the page to read when the query has its own `ORDERBY`. |
-| `after_sys_id` | string | No | — | Read the records after this sys_id: the next page, as the previous result names it under `More:`. Records come sorted by `sys_id` unless the query has its own `ORDERBY`; reading after the last sys_id neither repeats nor skips a record when the table changes between calls. Not with an `ORDERBY` or `^NQ` in the query, and not with `offset`. |
+| `after_sys_id` | string | No | — | Read the records after this sys_id: the next page, as the previous result names it under `More:`. Records come sorted by `sys_id` unless the query has its own `ORDERBY`; reading after the last sys_id neither repeats nor skips a record when the table changes between calls. Not with an `ORDERBY` or `^NQ` in the query. |
 | `validate` | boolean | No | `true` | Check every field named in `query` and `fields` against the table's columns first, inherited ones included and dot-walks followed. An unknown field is an error naming the column most likely meant, and nothing is queried: the Table API ignores a condition on a field the table does not have and returns unrelated records. |
 
 ### Example Usage
@@ -454,7 +454,8 @@ Reads only from the instance. The only thing written is the file: an absolute pa
 | `append` | boolean | No | `false` | Add to an existing `.jsonl` or `.csv`. Only with `NEX_EXPORT_DIR` set. |
 | `display_value` | boolean | No | `false` | Write display values instead of stored values. |
 | `page_size` | number | No | `1000` | Records read per request, 1 to 10000. |
-| `max_records` | number | No | — | Stop after this many records; the result then says how many more match. |
+| `max_records` | number | No | — | Stop after this many records; the result then says how many more match, and names the `after_sys_id` to resume from. |
+| `after_sys_id` | string | No | — | Resume an export that `max_records` stopped: only the records after this sys_id. |
 | `validate` | boolean | No | `true` | Check the fields of `query` and `fields` against the table first, as `query_table` does. |
 
 ### Example Usage

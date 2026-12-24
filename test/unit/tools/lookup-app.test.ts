@@ -126,7 +126,7 @@ describe('lookup_app tool', () => {
       expect(text).toContain('Store App')
       expect(text).toContain('Acme Corp')
       expect(text).toContain('Found: 1 result(s)')
-      expect(text).toContain('execute_script')
+      expect(text).toContain('background script')
     })
 
     it('should show both applications and plugins when both match', async () => {
@@ -490,7 +490,7 @@ describe('lookup_app tool', () => {
       expect(text).toContain('Plugin ID: com.test.plugin')
     })
 
-    it('should include tip about execute_script when apps are found', async () => {
+    it('should say what an application sys_id is for when apps are found', async () => {
       mockGet
         .mockResolvedValueOnce({
           bodyObject: {
@@ -522,7 +522,7 @@ describe('lookup_app tool', () => {
       })
 
       const text = (result.content as any[])[0].text
-      expect(text).toContain('execute_script')
+      expect(text).toContain('background script')
       expect(text).toContain('scope')
     })
 
@@ -542,7 +542,7 @@ describe('lookup_app tool', () => {
       const text = (result.content as any[])[0].text
       expect(text).toContain('No applications or plugins matched')
       expect(text).toContain('Found: 0 result(s)')
-      expect(text).not.toContain('execute_script')
+      expect(text).not.toContain('background script')
     })
 
     it('should truncate long descriptions to 120 characters', async () => {
