@@ -270,6 +270,8 @@ Live behavior validation used an Australia instance; Zurich validation remains o
 
 See **[TOOLS.md](TOOLS.md)** for the full list of available tools with parameters and examples.
 
+Flow Designer flows and custom actions can be authored end to end: create a flow from a JSON manifest, plan and apply updates, export, publish, check health, explain why a flow did or did not run for a record, test it against a record, and delete it. Flow and custom action saves are read back and their update-set capture checked; settings changes, activation and deletes do not claim capture. See [Flow authoring and lifecycle](TOOLS.md#flow-authoring-and-lifecycle) and [Custom flow actions](TOOLS.md#custom-flow-actions).
+
 ## Environment Variables
 
 | Variable | Default | Description |
