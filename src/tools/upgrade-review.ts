@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CustomizationInventory, SkippedUpdateReview, type SkippedFinding, type SkippedReview } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-import { changeFailure, changeLines, changeTime, confirmParam, failure, mismatch, refused, tokenOf, versionLine } from "../common/plan-confirm.js";
+import { changeFailure, changeLines, changeTime, confirmParam, failure, hostOf, mismatch, refused, tokenOf, versionLine } from "../common/plan-confirm.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { instanceParam } from "./working-set.js";
 
@@ -74,13 +74,14 @@ export function registerDecideSkippedUpdateTool(server: McpServer): void {
           async (sn) => {
             const upgrades = new SkippedUpdateReview(sn);
             const review = await upgrades.review(finding);
-            const token = tokenOf([decision, review.finding, review.revert && [review.revert.from.sysId, review.revert.to.sysId, review.revert.changes, review.revert.drift]]);
-            if (confirm !== token) return { review, token };
-            return { review, token, result: decision === "retain" ? await upgrades.retain(review) : await upgrades.revert(review, { timeoutMs: changeTime(started) }) };
+            const token = tokenOf(sn, [decision, review.finding, review.revert && [review.revert.from.sysId, review.revert.to.sysId, review.revert.changes, review.revert.drift]]);
+            const possible = decision === "retain" || (review.revert !== null && review.finding.disposition === "4");
+            if (confirm !== token || !possible) return { host: hostOf(sn), possible, review, token };
+            return { host: hostOf(sn), possible, review, token, result: decision === "retain" ? await upgrades.retain(review) : await upgrades.revert(review, { timeoutMs: changeTime(started) }) };
           },
           { retry: false }
         );
-        const { review, result } = out;
+        const { possible, review, result } = out;
         if (result) {
           const run = result.reverted?.executionId;
           return text([
@@ -88,10 +89,9 @@ export function registerDecideSkippedUpdateTool(server: McpServer): void {
             ...(run ? [`Execution id: ${run} (rollback_script_execution can undo it).`] : []),
           ]);
         }
-        const possible = decision === "retain" || (review.revert && review.finding.disposition === "4");
         const lines = [
           ...reviewLines(review),
-          decision === "retain" ? "retain changes only the finding, not the file." : "revert changes the file as shown below, from the first to the second.",
+          `On ${clean(out.host)}: ${decision === "retain" ? "retain changes only the finding, not the file." : "revert changes the file as shown below, from the first to the second."}`,
           `${confirm ? mismatch : "Nothing was changed. "}${possible ? `To ${decision}, pass confirm: "${out.token}".` : "This file cannot be reverted."}`,
           ...changeBlock(review),
         ];
@@ -130,12 +130,12 @@ export function registerListCustomizationsTool(server: McpServer): void {
         for (const f of files) byType.set(f.type, (byType.get(f.type) ?? 0) + 1);
         const lines = files
           .slice(0, limit)
-          .map((f) => `${f.kind}${f.deleted ? ", deleted" : ""}: ${clean(f.type)} "${clean(f.name)}" [${clean(f.updateName)}], ${clean(f.changedOn)} by ${clean(f.changedBy)} in ${clean(f.updateSet.name)}${f.openFindings.length ? `, skipped by an upgrade: ${f.openFindings.join(", ")}` : ""}`);
+          .map((f) => `${f.kind}${f.deleted ? ", deleted" : ""}: ${clean(f.type)} "${clean(f.name)}" [${clean(f.updateName)}], ${clean(f.changedOn)} by ${clean(f.changedBy)} in ${clean(f.updateSet.name)}${f.openFindings.length ? `, skipped by an upgrade: ${f.openFindings.map(clean).join(", ")}` : ""}`);
         return text([
           `${files.length} file(s)${report.complete ? "" : `, INCOMPLETE: only ${report.read} of ${report.total} were read`}: ${files.filter((f) => f.kind === "modified").length} modified, ${files.filter((f) => f.kind === "created").length} created.`,
           `By type: ${[...byType].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([type, n]) => `${clean(type)} ${n}`).join(", ") || "none"}.`,
           ...(files.length > limit ? [`Listed below: the first ${limit}.`] : []),
-          ...report.notes,
+          ...report.notes.filter((note) => !note.startsWith("Only ")),
           ...(lines.length ? [dataBlock(lines.join("\n"), "Customized files", "a smaller limit or a narrower search")] : []),
         ]);
       } catch (error) {

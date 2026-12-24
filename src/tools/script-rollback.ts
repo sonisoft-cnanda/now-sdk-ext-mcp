@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FixScriptRunner, ScriptRollbackManager, isPolicyRefusal, type FixScriptPlan, type ScriptRollbackPlan } from "@sonisoft/now-sdk-ext-core";
+import { FixScriptRunner, ScriptRollbackManager, isPolicyRefusal, type FixScriptPlan, type ScriptRollbackPlan, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { scriptOutcome, scriptStopResult, timeoutParam } from "../common/script-run-text.js";
+import { tokenOf } from "../common/plan-confirm.js";
 import { instanceParam } from "./working-set.js";
 
 const executionParam = z
@@ -24,9 +24,8 @@ const failure = (lines: string[]) => ({ ...text(lines), isError: true });
 const messageOf = (error: unknown): string => cleanMessage(error instanceof Error ? error.message : String(error));
 const refused = (tool: string, error: unknown): string => `Error (${tool}): ${isPolicyRefusal(error) ? "refused by policy: " : ""}${messageOf(error)}`;
 
-/** Names exactly what was shown: a fix script edited afterwards, or never shown, does not match. */
-const planToken = (plan: FixScriptPlan): string =>
-  createHash("sha256").update(JSON.stringify([plan.sysId, plan.scope, plan.recordForRollback, plan.script])).digest("hex").slice(0, 16);
+/** Names exactly what was shown and where: a fix script edited afterwards, or the one on another instance, does not match. */
+const planToken = (sn: ServiceNowInstance, plan: FixScriptPlan): string => tokenOf(sn, [plan.sysId, plan.scope, plan.recordForRollback, plan.script]);
 
 /** Under the 60-second request timeout many MCP clients use, with room for the cancel to be confirmed. */
 const FIX_SCRIPT_SECONDS = 40;
@@ -123,8 +122,9 @@ export function registerRunFixScriptTool(server: McpServer): void {
           async (sn) => {
             const runner = new FixScriptRunner(sn);
             const plan = await runner.plan(identifier);
-            if (confirm !== planToken(plan)) return { plan };
-            return { plan, result: await runner.run(plan, { timeoutMs: (timeout_seconds ?? FIX_SCRIPT_SECONDS) * 1000 }) };
+            const token = planToken(sn, plan);
+            if (confirm !== token) return { plan, token };
+            return { plan, token, result: await runner.run(plan, { timeoutMs: (timeout_seconds ?? FIX_SCRIPT_SECONDS) * 1000 }) };
           },
           { retry: false }
         );
@@ -134,7 +134,7 @@ export function registerRunFixScriptTool(server: McpServer): void {
             `Fix script "${clean(plan.name)}" (${clean(plan.sysId)}), scope ${clean(plan.scope)}, updated ${clean(plan.updatedOn)} UTC.`,
             `Record for rollback: ${plan.recordForRollback ? "yes" : "no, so a run could not be undone"}.`,
             (confirm ? "Nothing ran: confirm does not match this script, which may have been edited since it was shown. Show it to the user again. " : "Nothing ran. ") +
-              `To run it, pass confirm: "${planToken(plan)}". It would be cancelled after ${timeout_seconds ?? FIX_SCRIPT_SECONDS} seconds.`,
+              `To run it, pass confirm: "${out.token}". It would be cancelled after ${timeout_seconds ?? FIX_SCRIPT_SECONDS} seconds.`,
             dataBlock(plan.script, "Fix script", "read sys_script_fix"),
           ];
           return confirm ? failure(lines) : text(lines);

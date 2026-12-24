@@ -24,7 +24,7 @@ const fix = { sysId: FIX, name: 'Backfill', scope: 'global', recordForRollback: 
 let server: McpServer, client: Client
 beforeEach(async () => {
   jest.clearAllMocks()
-  connect.mockImplementation(async (_a, op) => op({}))
+  connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://test.example' } }))
   manager.previewRollback.mockResolvedValue(plan)
   manager.runRollback.mockResolvedValue({ ...plan, progressId: FIX, rolledBack: true })
   runner.plan.mockResolvedValue(fix)
@@ -95,6 +95,12 @@ describe('run_fix_script', () => {
     runner.plan.mockResolvedValue({ ...fix, [field]: value })
     const r = await call('run_fix_script', { identifier: 'Backfill', confirm })
     expect(r).toMatchObject({ isError: true, text: expect.stringContaining('may have been edited since it was shown') })
+    expect(runner.run).not.toHaveBeenCalled()
+  })
+  it('a confirm value of one instance runs nothing on its clone', async () => {
+    const confirm = await token()
+    connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))
+    expect((await call('run_fix_script', { identifier: 'Backfill', confirm })).isError).toBe(true)
     expect(runner.run).not.toHaveBeenCalled()
   })
   it('the sys_id is not a confirm', async () => {

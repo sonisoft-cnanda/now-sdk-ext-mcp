@@ -321,7 +321,7 @@ Flow Designer flows and custom actions can be authored end to end: create a flow
 | `SN_CRED_STORE` | `auto` | Select the native backend, for example `systemd-creds` or `file`. Set the same value for setup commands and MCP. |
 | `SN_CRED_STORE_PATH` | _(XDG state dir)_ | Override the native credential store path. Set the same value for setup commands and MCP. |
 | `NEX_LOG_LEVEL` | `info` | Diagnostic log level; logs go to stderr. See [debugging](#debugging) for file logging. |
-| `NEX_EXPORT_DIR` | _(unset)_ | When set, `export_update_set` writes only inside this directory and may replace files there; it must not be writable by other local users. Unset, an export can only create a new file. Exports always need an absolute `.xml` path. |
+| `NEX_EXPORT_DIR` | _(unset)_ | When set, `export_update_set` writes only inside this directory and may replace files there; it must not be writable by other local users. Unset, an export can only create a new file. Exports always need an absolute `.xml` path. `load_update_set_xml` then also reads only inside this directory. |
 | `NEX_BROWSER_SESSION_DIR` | _(unset)_ | Where `create_browser_session` writes Playwright storage-state files (0600, never replaced). Must be an absolute, existing directory owned by you and closed to others (0700), or every call is refused. Unset, a private per-user directory under the system temp directory is used, with the same check. (Windows has no owner or mode to check; the per-user temp directory keeps it private.) |
 
 ## Development

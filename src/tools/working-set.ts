@@ -95,7 +95,7 @@ const WORKING_SET_REMEDIATION: Record<string, string> = {
   capture_not_written: "The platform wrote no capture of the record into the set. Look at the set before trying again.",
   record_not_captured: "Records of this table are not captured in update sets.",
   record_not_found: "The table has no such record, or the user may not read it.",
-  working_set_mismatch: "The set is not the user's current update set. Select it with use_update_set first.",
+  working_set_mismatch: "The set is not the user's current update set. Select it with set_current_update_set first.",
   working_set_not_applied: "The preferences did not read back. Check get_current_update_set before making any change.",
 };
 

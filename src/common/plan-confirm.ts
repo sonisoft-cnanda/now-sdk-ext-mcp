@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { isPolicyRefusal, type PayloadRecordChange, type RecordVersion } from "@sonisoft/now-sdk-ext-core";
+import { isPolicyRefusal, type PayloadRecordChange, type RecordVersion, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
 import { scriptStopResult } from "./script-run-text.js";
 import { clean, cleanMessage, text } from "./tool-text.js";
 
@@ -25,8 +25,35 @@ export function changeTime(started: number, budget = CHANGE_MS): number {
   if (left < MIN_CHANGE_MS) throw new Error("Planning took so long that the outcome of the change might be lost. Nothing was changed; try again when the instance is less busy.");
   return left;
 }
-/** Names exactly the plan that was shown: when anything in it is different, it does not match. */
-export const tokenOf = (plan: unknown): string => createHash("sha256").update(JSON.stringify(plan)).digest("hex").slice(0, 16);
+/** The origin of an instance. Nothing else of the credential is read. */
+export function hostOf(sn: ServiceNowInstance): string {
+  const url = (sn.credential as { instanceUrl?: unknown } | undefined)?.instanceUrl;
+  const origin = typeof url === "string" ? URL.parse(url)?.origin : undefined;
+  if (!origin) throw new Error("The address of the instance is not known, so a plan cannot name it. Nothing was changed.");
+  return origin;
+}
+/**
+ * Names exactly the plan that was shown, on the instance it was shown for: a clone has the same sys_ids, so without the
+ * instance a value from a test instance would confirm the same change on production.
+ */
+export const tokenOf = (sn: ServiceNowInstance, plan: unknown): string => createHash("sha256").update(JSON.stringify([hostOf(sn), plan])).digest("hex").slice(0, 16);
+/**
+ * Wait for a change that core cannot give a time limit. After the time its outcome is unknown, and it carries on.
+ */
+export async function within<T>(ms: number, change: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  change.catch(() => undefined);
+  try {
+    return await Promise.race([
+      change,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error(`It did not end in ${ms / 1000} seconds.`), { reason: "outcome_unknown" })), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 export const mismatch = "Nothing was changed: confirm does not match, so what would change is not what was shown. Show the user this plan again. ";
 
 /** A failed change. One whose outcome is not known says so in words of its own, whatever the message was cut to. */

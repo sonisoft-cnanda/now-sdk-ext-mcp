@@ -3599,7 +3599,7 @@ No changes were made. Set confirm=true to execute the update.
 | `revert_record_version` | Go back to a `version` (number or sys_id; without one, the newest installed one). Captured in the user's current update set. | execute, write |
 | `get_record_history` | Field changes from the audit log (`field`, `since`, `limit`), also for a deleted record; `journal` returns comments and work notes. | read |
 
-`restore_deleted_record` and `revert_record_version` change nothing without `confirm`: they return a plan and the value to confirm it with. The value names exactly that plan, so when the record changed meanwhile the plan has to be shown again. Success is read back. An unknown outcome says so and names what to look at; never repeat the call to find out.
+`restore_deleted_record` and `revert_record_version` change nothing without `confirm`: they return a plan and the value to confirm it with. The value names exactly that plan on that instance, so when the record changed meanwhile the plan has to be shown again. Success is read back. An unknown outcome says so and names what to look at; never repeat the call to find out.
 
 ## query_delete_records
 

@@ -33,7 +33,7 @@ const plan = { record, restoredSysId: REC, from: version(1), to: version(2), cha
 let server: McpServer, client: Client
 beforeEach(async () => {
   jest.clearAllMocks()
-  connect.mockImplementation(async (_a, op) => op({}))
+  connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://test.example' } }))
   deleted.findDeleted.mockResolvedValue(entry)
   deleted.previewUndeleteWithRelated.mockResolvedValue(related)
   deleted.undelete.mockResolvedValue({ restored: true })
@@ -114,6 +114,13 @@ describe('restore_deleted_record', () => {
     expect(r.text).toMatch(message)
     expect(r.text).not.toMatch(/running it again|run it again before/)
   })
+})
+
+it.each([['restore_deleted_record', target, deleted.undelete], ['revert_record_version', { ...target, version: 2 }, versions.applyRevert]] as const)('%s: a confirm value of one instance changes nothing on its clone', async (tool, args, change) => {
+  const confirm = tokenIn((await call(tool, args)).text)
+  connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))
+  expect((await call(tool, { ...args, confirm })).isError).toBe(true)
+  expect(change).not.toHaveBeenCalled()
 })
 
 describe('time', () => {

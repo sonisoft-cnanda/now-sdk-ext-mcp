@@ -22,6 +22,7 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   UpdateSetExporter: jest.fn(), WorkingSetError, UpdateSetExportError: class extends Error {},
   Logger: made({ debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() }), configureLogging: jest.fn(), redactValue: jest.fn((v: unknown) => v), flushLogs: jest.fn(() => Promise.resolve()),
 }))
+const { UpdateSetComparison } = await import('@sonisoft/now-sdk-ext-core')
 const promotion = await import('../../../src/tools/update-set-promotion.js'), review = await import('../../../src/tools/upgrade-review.js')
 
 const SET = 'a'.repeat(32), SECOND = 'b'.repeat(32), PROBLEM = 'c'.repeat(32), RUN = 'd'.repeat(32)
@@ -97,6 +98,15 @@ describe('load_update_set_xml', () => {
     expect((await call('load_update_set_xml', { file: outside, dry_run: true })).text).toContain('Tell the user')
     expect(inspect).not.toHaveBeenCalled()
   })
+  it('a load that outlasts the call is unknown and must not be repeated', async () => {
+    inspect.mockReturnValue(inspection)
+    manager.loadFromXml.mockReturnValue(new Promise(() => undefined))
+    const path = file()
+    const timeout = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => { if (ms === 45_000) queueMicrotask(callback); return 0 }) as never)
+    try {
+      expect(await call('load_update_set_xml', { file: path })).toMatchObject({ isError: true, text: expect.stringMatching(/did not end in 45 seconds[^]*OUTCOME UNKNOWN.*Do not call this again; it may still be running/) })
+    } finally { timeout.mockRestore() }
+  })
   it('a file that is not an update set, and a set that is not what the file holds', async () => {
     inspect.mockImplementationOnce(() => { throw new XmlError('The file holds no update set.') })
     expect(await call('load_update_set_xml', { file: file() })).toMatchObject({ isError: true, text: expect.stringContaining('holds no update set. Nothing was sent') })
@@ -142,6 +152,14 @@ describe('decide_preview_problem', () => {
     manager.planDecision.mockResolvedValue({ ...plan, decision: 'accept' })
     expect((await call('decide_preview_problem', { ...args, decision: 'accept', confirm: tokenIn(shown.text) })).isError).toBe(true)
     expect(manager.applyDecision).toHaveBeenCalledTimes(1)
+  })
+  it('a confirm value of one instance decides nothing on its clone', async () => {
+    manager.planDecision.mockResolvedValue(plan)
+    const shown = await call('decide_preview_problem', args)
+    expect(shown.text).toContain('On https://test.example')
+    connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))
+    expect((await call('decide_preview_problem', { ...args, confirm: tokenIn(shown.text) })).isError).toBe(true)
+    expect(manager.applyDecision).not.toHaveBeenCalled()
   })
   it('changes nothing about one decided this way', async () => {
     manager.planDecision.mockResolvedValue({ ...plan, alreadyDecided: true })
@@ -191,9 +209,12 @@ describe('commit_update_sets', () => {
 
 describe('compare_update_sets and recapture_record', () => {
   it('compares two instances and says what differs', async () => {
+    connect.mockImplementation(async (alias, op) => op({ alias }))
     comparison.compare.mockResolvedValue({ notes: ['As captured.'], sets: [{ sysId: SET, name: 'Sprint', status: 'different', updatedOn: 't', retrieved: [], differences: [{ name: 'u1', kind: 'content_differs', fields: ['sys_x.value'] }] }, { sysId: SECOND, name: 'Other', status: 'unknown', reason: 'Could not read it.', updatedOn: 't', retrieved: [], differences: [] }] })
     const r = await call('compare_update_sets', { source_instance: 'dev', instance: 'test', since: '7d' })
     expect(connect.mock.calls.map((c) => (c as any[])[0])).toEqual(['test', 'dev'])
+    const [source, target] = (UpdateSetComparison as unknown as jest.Mock).mock.calls[0] as any[]
+    expect([source.alias, target.alias]).toEqual(['dev', 'test'])
     for (const part of ['1 different, 1 unknown', 'sys_x.value', 'Could not read it', 'As captured.']) expect(r.text).toContain(part)
     expect((await call('compare_update_sets', { source_instance: 'dev', instance: 'test', since: '7d', sets: [SET] })).isError).toBe(true)
   })
@@ -203,7 +224,7 @@ describe('compare_update_sets and recapture_record', () => {
     expect((await call('recapture_record', args)).text).toContain('9 fields match')
     expect(working.recaptureRecord).toHaveBeenCalledWith({ table: 'sys_script', sysId: PROBLEM, updateSet: SET })
     working.recaptureRecord.mockRejectedValue(new WorkingSetError('working_set_mismatch'))
-    expect(await call('recapture_record', args)).toMatchObject({ isError: true, text: expect.stringContaining('use_update_set first') })
+    expect(await call('recapture_record', args)).toMatchObject({ isError: true, text: expect.stringContaining('set_current_update_set first') })
   })
 })
 
@@ -228,6 +249,13 @@ describe('upgrade review', () => {
     expect(upgrades[other]).not.toHaveBeenCalled()
     expect((await call('decide_skipped_update', { finding: PROBLEM, decision, confirm })).text).toContain('read back')
     expect(upgrades[decision]).toHaveBeenCalledTimes(1)
+  })
+  it('a confirm value of one instance decides nothing on its clone', async () => {
+    upgrades.review.mockResolvedValue(reviewed)
+    const confirm = tokenIn((await call('decide_skipped_update', { finding: PROBLEM, decision: 'revert' })).text)
+    connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))
+    expect((await call('decide_skipped_update', { finding: PROBLEM, decision: 'revert', confirm })).isError).toBe(true)
+    expect(upgrades.revert).not.toHaveBeenCalled()
   })
   it('a file that cannot be reverted gets no confirm value; one that was reverted but not marked says so', async () => {
     upgrades.review.mockResolvedValue({ ...reviewed, revert: null, problem: 'No base.' })

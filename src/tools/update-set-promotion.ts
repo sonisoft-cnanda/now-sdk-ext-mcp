@@ -11,11 +11,10 @@ import {
   type PreviewProblem,
   type RetrievedContents,
   type RetrievedUpdateSet,
-  type ServiceNowInstance,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-import { changeFailure, changeTime, confirmParam, failure, mismatch, refused, tokenOf } from "../common/plan-confirm.js";
+import { changeFailure, changeTime, confirmParam, failure, hostOf, mismatch, refused, tokenOf, within } from "../common/plan-confirm.js";
 import { progressReporter, type ToolExtra } from "../common/progress.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { instanceParam, workingSetErrorText } from "./working-set.js";
@@ -34,14 +33,6 @@ const problemBlock = (problems: PreviewProblem[]): string[] => (problems.length 
 const contentsLine = (c: RetrievedContents): string =>
   `Applies ${c.summary.map((e) => `${e.count} ${clean(e.type)}${e.action === "DELETE" ? " (delete)" : ""}`).join(", ") || "nothing"}` +
   `${c.skipped ? `; leaves out ${c.skipped}, as decided` : ""}${c.truncated ? "; only the first 2000 updates were read" : ""}.`;
-
-/** The origin of the instance a commit goes to. Nothing else of the credential is read. */
-function hostOf(sn: ServiceNowInstance): string {
-  const url = (sn.credential as { instanceUrl?: unknown } | undefined)?.instanceUrl;
-  const origin = typeof url === "string" ? URL.parse(url)?.origin : undefined;
-  if (!origin) throw new Error("The address of the instance is not known, so a commit cannot name it. Nothing was changed.");
-  return origin;
-}
 
 /** Passes the platform's progress on, when the client asked for it. */
 function onProgress(extra: ToolExtra) {
@@ -77,7 +68,7 @@ export function registerListRetrievedUpdateSetsTool(server: McpServer): void {
           return [
             setLine(contents.set),
             contentsLine(contents),
-            dataBlock(contents.updates.map((u) => `${u.type} "${clean(u.targetName)}" ${u.action} [${u.name}]${u.proposedAction ? `, would ${u.proposedAction}` : ""}`).join("\n"), "Updates", "read sys_update_xml"),
+            dataBlock(contents.updates.map((u) => `${clean(u.type)} "${clean(u.targetName)}" ${clean(u.action)} [${clean(u.name)}]${u.proposedAction ? `, would ${clean(u.proposedAction)}` : ""}`).join("\n"), "Updates", "read sys_update_xml"),
           ];
         });
         return text(lines.length ? lines : [sources ? "No update set source, or the user may not read them." : "No Retrieved Update Set was found."]);
@@ -96,7 +87,8 @@ export function registerRetrieveUpdateSetTool(server: McpServer): void {
       title: "Retrieve Update Set",
       description:
         "Retrieve a complete update set from a source instance into this one (instance is the target). It arrives as a Retrieved Update " +
-        "Set; nothing in it is applied until it is previewed and committed. Needs the sn_cicd.sys_ci_automation role.",
+        "Set; nothing in it is applied until it is previewed and committed. Needs the sn_cicd.sys_ci_automation role. A large set can " +
+        "outlast this call; it then carries on. Look at list_retrieved_update_sets instead of retrieving it again.",
       inputSchema: {
         instance: instanceParam,
         update_set: id("sys_id of the complete update set on the source instance."),
@@ -123,7 +115,8 @@ export function registerLoadUpdateSetXmlTool(server: McpServer): void {
       description:
         "Load an update set from an XML file on this machine (for example from export_update_set), as \"Import Update Set from XML\" does; " +
         "instance is the target. The file is checked first and every update is read back. A set that is there already is not loaded again. " +
-        "Nothing in it is applied until it is previewed and committed. dry_run only says what the file holds.",
+        "Nothing in it is applied until it is previewed and committed. dry_run only says what the file holds. A large file can outlast this " +
+        "call; look at list_retrieved_update_sets before loading it again.",
       inputSchema: {
         instance: instanceParam,
         file: z.string().min(1).describe("Absolute path of the .xml file (inside NEX_EXPORT_DIR when the server sets one)."),
@@ -136,7 +129,7 @@ export function registerLoadUpdateSetXmlTool(server: McpServer): void {
         const inspection = inspectUpdateSetXml(xml);
         const holds = `${clean(inspection.name)}: ${inspection.members.length} update(s): ${inspection.summary.map((e) => `${e.count} ${clean(e.table || "other")}${e.action === "DELETE" ? " (delete)" : ""}`).join(", ")}.`;
         if (dry_run) return text([holds, "Nothing was sent."]);
-        const result = await withConnectionRetry(instance, (sn) => new RetrievedUpdateSetManager(sn).loadFromXml(xml), NO_RETRY);
+        const result = await withConnectionRetry(instance, (sn) => within(FOLLOW_MS, new RetrievedUpdateSetManager(sn).loadFromXml(xml)), NO_RETRY);
         return text([
           `${result.alreadyLoaded ? "It was there already; nothing was sent" : "Loaded; every update read back"}: ${setLine(result.set)}.`,
           holds,
@@ -203,6 +196,7 @@ export function registerPreviewUpdateSetTool(server: McpServer): void {
         return text([
           `Previewed: ${setLine(result.set)}.`,
           result.clean ? "No undecided problem. Next: commit_update_sets, which first shows what it would apply." : `${result.undecided} undecided problem(s). Each is the user's decision: decide_preview_problem.`,
+          ...(result.truncated ? ["There are more than the 500 problems that were read, so this set cannot be committed here."] : []),
           ...problemBlock(result.problems),
         ]);
       } catch (error) {
@@ -264,8 +258,8 @@ export function registerDecidePreviewProblemTool(server: McpServer): void {
           async (sn) => {
             const manager = new RetrievedUpdateSetManager(sn);
             const plan = await manager.planDecision((await manager.get(set)).sysId, problem, decision);
-            const token = tokenOf([plan.set.sysId, plan.problem, plan.decision, plan.action]);
-            return confirm === token && !plan.alreadyDecided ? { plan, token, result: await manager.applyDecision(plan, { timeoutMs: changeTime(started) }) } : { plan, token };
+            const token = tokenOf(sn, [plan.set.sysId, plan.problem, plan.decision, plan.action]);
+            return confirm === token && !plan.alreadyDecided ? { host: hostOf(sn), plan, token, result: await manager.applyDecision(plan, { timeoutMs: changeTime(started) }) } : { host: hostOf(sn), plan, token };
           },
           NO_RETRY
         );
@@ -273,7 +267,7 @@ export function registerDecidePreviewProblemTool(server: McpServer): void {
         if (result) return text([`Decided; read back: ${clean(result.problem.status)}. ${result.undecided} undecided problem(s) left.`]);
         if (plan.alreadyDecided) return text(["It was decided this way already. Nothing was changed.", ...problemBlock([plan.problem])]);
         const lines = [
-          plan.effect,
+          `On ${clean(out.host)}: ${plan.effect}`,
           ...(plan.sameUpdate.length ? [`${plan.sameUpdate.length} other problem(s) are about the same update.`] : []),
           `${confirm ? mismatch : "Nothing was changed. "}To decide it, pass confirm: "${out.token}".`,
           ...problemBlock([plan.problem, ...plan.sameUpdate]),
@@ -317,8 +311,9 @@ export function registerCommitUpdateSetsTool(server: McpServer): void {
               const { problems, undecided } = await manager.listProblems(sysId);
               plans.push({ contents: await manager.contents(sysId), problems, undecided });
             }
-            const token = tokenOf([hostOf(sn), plans]);
-            if (confirm !== token) return { host: hostOf(sn), plans, token };
+            const token = tokenOf(sn, plans);
+            const ready = plans.every((p) => !p.undecided && p.contents.set.state === "previewed");
+            if (confirm !== token || !ready) return { host: hostOf(sn), plans, token };
             const ids = plans.map((p) => p.contents.set.sysId);
             const options = { timeoutMs: changeTime(started, FOLLOW_MS), ...onProgress(extra) };
             return { host: hostOf(sn), plans, token, committed: ids.length > 1 ? await manager.commitOrdered(ids, options) : [await manager.commit(ids[0], options)] };
@@ -395,7 +390,7 @@ export function registerRecaptureRecordTool(server: McpServer): void {
       description:
         "Capture a record anew, in full, into the user's current update set, and check the capture against the record. For a record whose " +
         "capture is missing, old or partial, for example after an XML import. The record is not changed, and no capture is taken from " +
-        "another set. The set must be the current one (see get_working_set or use_update_set), In progress and not a Default.",
+        "another set. The set must be the current one (see get_current_update_set and set_current_update_set), In progress and not a Default.",
       inputSchema: {
         instance: instanceParam,
         table: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).describe("The record's own class, for example sys_script."),
@@ -405,7 +400,7 @@ export function registerRecaptureRecordTool(server: McpServer): void {
     },
     async ({ instance, table, sys_id, update_set }) => {
       try {
-        const r = await withConnectionRetry(instance, (sn) => new WorkingSetManager(sn).recaptureRecord({ table, sysId: sys_id, updateSet: update_set }), NO_RETRY);
+        const r = await withConnectionRetry(instance, (sn) => within(FOLLOW_MS, new WorkingSetManager(sn).recaptureRecord({ table, sysId: sys_id, updateSet: update_set })), NO_RETRY);
         return text([`Captured ${clean(r.name)} in ${clean(r.updateSet.name)} (${r.capture}); ${r.fields} fields match the record.`]);
       } catch (error) {
         return workingSetErrorText("recapture_record", error);

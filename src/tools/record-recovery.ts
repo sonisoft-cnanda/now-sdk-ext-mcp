@@ -89,7 +89,7 @@ export function registerRestoreDeletedRecordTool(server: McpServer): void {
             const manager = new DeletedRecordManager(sn);
             const entry: DeletedRecordAuditEntry = await manager.findDeleted(table, sys_id);
             const plan: RelatedUndeletePlan | undefined = with_related ? await manager.previewUndeleteWithRelated(entry) : undefined;
-            const token = tokenOf([entry, plan?.operations ?? null]);
+            const token = tokenOf(sn, [entry, plan?.operations ?? null]);
             if (confirm !== token) return { entry, plan, token };
             if (plan) await manager.undeleteWithRelated(plan, { timeoutMs: changeTime(started) });
             else await manager.undelete(entry, { timeoutMs: changeTime(started) });
@@ -217,7 +217,7 @@ export function registerRevertRecordVersionTool(server: McpServer): void {
         'Revert a customization to an earlier version, as the platform\'s "Revert to this version" does. Without confirm it only shows what ' +
         "would change. Without a version it goes back to the newest one that an upgrade or application installed. Refused when the record " +
         "changed since the plan. Success is read back, and the run is recorded, so rollback_script_execution can undo it.\n\n" +
-        "IMPORTANT: this overwrites the customization and is captured in the user's current update set (see get_working_set). Show the user " +
+        "IMPORTANT: this overwrites the customization and is captured in the user's current update set (see get_current_update_set). Show the user " +
         "the plan and call it with confirm only when they agree. If the outcome is unknown, look at list_record_versions; do not call it " +
         "again to find out.",
       inputSchema: {
@@ -239,7 +239,7 @@ export function registerRevertRecordVersionTool(server: McpServer): void {
           async (sn) => {
             const manager = new RecordVersionManager(sn);
             const plan: RevertPlan = await manager.planRevert(table, sys_id, version);
-            const token = tokenOf([plan.record.updateName, plan.from.sysId, plan.to.sysId, plan.changes, plan.drift]);
+            const token = tokenOf(sn, [plan.record.updateName, plan.from.sysId, plan.to.sysId, plan.changes, plan.drift]);
             return confirm === token ? { plan, token, result: await manager.applyRevert(plan, { timeoutMs: changeTime(started) }) } : { plan, token };
           },
           { retry: false }
