@@ -112,7 +112,7 @@ export function registerQueryTableTool(server: McpServer): void {
             "Read the records after this sys_id: the next page, as the previous page names it under 'More:'. " +
             "Records come sorted by sys_id unless the query has its own ORDERBY; reading after the last sys_id " +
             "neither repeats nor skips a record when the table changes between calls. Not with an ORDERBY or ^NQ " +
-            "in the query (use offset), and not with offset."
+            "in the query (use offset)."
           ),
         display_value: z
           .boolean()
@@ -134,9 +134,9 @@ export function registerQueryTableTool(server: McpServer): void {
     async ({ instance, table, query, fields, limit, offset, after_sys_id, display_value, validate }) => {
       try {
         // The cursor reads in sys_id order, which the caller's own order or ^NQ would break.
-        if (after_sys_id && (!pagesBySysId(query ?? "") || (offset ?? 0) > 0)) {
+        if (after_sys_id && !pagesBySysId(query ?? "")) {
           return {
-            content: [{ type: "text" as const, text: "after_sys_id reads the next records in sys_id order, so it does not go with an ORDERBY or ^NQ in the query, or with offset. Page that query with offset." }],
+            content: [{ type: "text" as const, text: "after_sys_id reads the next records in sys_id order, so it does not go with an ORDERBY or ^NQ in the query. Page that query with offset." }],
             isError: true,
           };
         }
@@ -164,7 +164,7 @@ export function registerQueryTableTool(server: McpServer): void {
             // query has none. The instance applies no fixed order otherwise.
             const queryParams: Record<string, string | number> = {
               sysparm_limit: limit,
-              sysparm_offset: after_sys_id ? 0 : offset ?? 0,
+              sysparm_offset: offset ?? 0,
               sysparm_query: after_sys_id ? queryAfter(query ?? "", after_sys_id) : inStableOrder(query ?? ""),
             };
             // The next page is named by the last sys_id, so it is asked for; it is left out of what is shown.
@@ -224,12 +224,19 @@ export function registerQueryTableTool(server: McpServer): void {
         // Whether more match is said as a fact with the offset to pass, not left to be inferred from the count:
         // a page shorter than limit is not the end (rows the user may not read are left out after counting).
         // After a sys_id, the instance counts what is left after it: the page is the start of that.
-        const start = after_sys_id ? 0 : offset ?? 0;
+        // The limit is applied before unreadable rows are dropped, so a window can come back short, or empty, with
+        // readable records behind it: the next page starts after the window. After a page with records in our own
+        // order it starts after the last sys_id, which also holds when the table changes between calls.
+        const start = offset ?? 0;
         const page = pageOf(records.length, start, limit, total);
-        const span = !records.length ? "none" : after_sys_id ? `the first ${records.length} after sys_id ${after_sys_id}` : `${start + 1}-${start + records.length}`;
+        const hidden = total === undefined ? 0 : Math.max(Math.min(limit, total - start) - records.length, 0);
+        const span = !records.length ? "none" : after_sys_id ? `the first ${records.length} after sys_id ${after_sys_id}` : `${start + 1}-${start + records.length + hidden}`;
         lines.push(`Records returned: ${records.length} (${span}${total === undefined ? "" : ` of ${total} ${after_sys_id ? "left after it" : "matching"}`})`);
-        const next = bySysId && /^[0-9a-f]{32}$/i.test(lastId) ? `after_sys_id ${lastId}` : `offset ${page.nextOffset ?? start + records.length}`;
-        const rest = total === undefined ? "more records may match" : `${total - start - records.length} more match`;
+        if (hidden > 0) lines.push(`Not returned: ${hidden} in this range, which this user may not read.`);
+        const next = bySysId && /^[0-9a-f]{32}$/i.test(lastId)
+          ? `after_sys_id ${lastId}${start > 0 ? ", without offset" : ""}`
+          : `offset ${page.nextOffset ?? start + limit}`;
+        const rest = total === undefined ? "more records may match" : `${total - start - limit} more match`;
         lines.push(page.more
           ? `More: ${rest}. Call query_table again with the same arguments and ${next}. To read them all into a file instead, call export_records.`
           : `More: none. ${start > 0 || after_sys_id ? "This is the last page." : "Every matching record is in this result."}`);

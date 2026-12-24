@@ -406,7 +406,8 @@ describe('find_atf_tests says whether more match', () => {
 
   it('goes by the total, not the row count: a short page with more matching is not the end', async () => {
     mockGet.mockResolvedValue({ status: 200, bodyObject: { result: tests(20) }, headers: { 'x-total-count': '60' } })
-    expect(await call({})).toContain('More: 40 more match. Call find_atf_tests again with the same arguments and offset 20.')
+    // The default limit is 25: the window was 25, five of which this user may not read.
+    expect(await call({})).toContain('More: 35 more match. Call find_atf_tests again with the same arguments and offset 25.')
   })
 
   it('without a total, says more may match on a full page', async () => {

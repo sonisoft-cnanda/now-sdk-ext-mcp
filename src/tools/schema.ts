@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { EffectiveSchema, isTableReadError, SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
+import { EffectiveSchema, isPolicyRefusal, isTableReadError, SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
 import { fieldLine, toSchemaDocument } from "../common/effective-schema.js";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
@@ -265,10 +265,17 @@ export function registerExplainFieldTool(server: McpServer): void {
             // overrides that apply on this table. The older reader looked at the named table only.
             const effective = await new EffectiveSchema(snInstance).read(table, { inlineChoices: 5000 });
             const column = effective.columns.find(candidate => candidate.name === field);
-            if (!column) return { names: effective.columns.map(candidate => candidate.name) };
+            const warnings = effective.warnings.map(warning => warning.message);
+            // A dictionary that was cut short, or partly refused, cannot show that a column does not exist.
+            const unread = effective.warnings.find(warning => warning.sourceTable === "sys_dictionary")?.message;
+            if (!column) return { names: effective.columns.map(candidate => candidate.name), unread };
             // Comments are on the dictionary entry of the defining table; the older reader still fetches them.
-            const entry = await new SchemaDiscovery(snInstance).explainField(column.definedOn, field).catch(() => undefined);
-            return { column, comments: entry?.comments, help: entry?.help };
+            const entry = await new SchemaDiscovery(snInstance).explainField(column.definedOn, field).catch((error: unknown) => {
+              if (isPolicyRefusal(error)) throw error;
+              warnings.push("The comments and the help text of the column could not be read.");
+              return undefined;
+            });
+            return { column, comments: entry?.comments, help: entry?.help, warnings };
           }
         );
         if (!found.column) {
@@ -277,7 +284,9 @@ export function registerExplainFieldTool(server: McpServer): void {
           return {
             content: [{
               type: "text" as const,
-              text: `Table ${table} has no column "${field}", on itself or on the tables it extends.` +
+              text: (found.unread
+                ? `No column "${field}" among the columns of ${table} that could be read, but not all of them could: ${found.unread}`
+                : `Table ${table} has no column "${field}", on itself or on the tables it extends.`) +
                 `${close.length ? ` Similar: ${close.join(", ")}.` : ""} List its columns with discover_table_schema {table: "${table}"}.`,
             }],
             isError: true,
@@ -326,7 +335,12 @@ export function registerExplainFieldTool(server: McpServer): void {
           }
           lines.push("");
           lines.push(`=== ${explanation.choices.length} choice(s) ===`);
+        } else if (column.choices && column.choices.count > 0) {
+          lines.push(`Choices: ${column.choices.count}, too many to list here. Read them with query_table {table: "sys_choice", ` +
+            `query: "name=${column.choices.table}^element=${field}^inactive!=true", fields: "label,value,language"}, or write them to a file with export_records.`);
         }
+        // What was not read can change the answer: an override that was not seen leaves the inherited setting.
+        for (const warning of found.warnings ?? []) lines.push(`Incomplete: ${warning}`);
 
         return {
           content: [

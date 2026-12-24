@@ -396,7 +396,28 @@ describe('query_table tool', () => {
 
     it('goes by the total, not by a short page: rows the user may not read are left out after counting', async () => {
       mockGet.mockResolvedValue(ok(rows(15), { 'x-total-count': '40' }))
-      expect(text(await callTool({ limit: 20 }))).toContain('More: 25 more match. Call query_table again with the same arguments and offset 15.')
+      const page = text(await callTool({ limit: 20 }))
+      // The next page starts after the window of 20: offset 15 would read five of these records again.
+      expect(page).toContain('Records returned: 15 (1-20 of 40 matching)')
+      expect(page).toContain('Not returned: 5 in this range, which this user may not read.')
+      expect(page).toContain('More: 20 more match. Call query_table again with the same arguments and offset 20.')
+    })
+
+    it('an empty window is not the end while the total says more match', async () => {
+      // Measured: a table answered 0 rows with X-Total-Count 54.
+      mockGet.mockResolvedValue(ok([], { 'x-total-count': '54' }))
+      expect(text(await callTool({ limit: 20 }))).toContain('More: 34 more match. Call query_table again with the same arguments and offset 20.')
+      expect(text(await callTool({ limit: 20, offset: 40 }))).toContain('More: none.')
+    })
+
+    it('an empty window after a sys_id goes on inside that range', async () => {
+      const id = 'a'.repeat(32)
+      mockGet.mockResolvedValue(ok([], { 'x-total-count': '30' }))
+      expect(text(await callTool({ limit: 20, after_sys_id: id }))).toContain('Call query_table again with the same arguments and offset 20.')
+      mockGet.mockResolvedValue(ok([{ number: 'INC9', sys_id: 'b'.repeat(32) }], { 'x-total-count': '70' }))
+      const next = text(await callTool({ limit: 20, after_sys_id: id, offset: 20 }))
+      expect(mockGet.mock.calls[1][1]).toMatchObject({ sysparm_offset: 20, sysparm_query: `sys_id>${id}^ORDERBYsys_id` })
+      expect(next).toContain(`after_sys_id ${'b'.repeat(32)}, without offset.`)
     })
 
     it('names the next page by the last sys_id when the order is its own, and reads after it', async () => {
@@ -414,8 +435,8 @@ describe('query_table tool', () => {
       expect(second).toContain('More: none. This is the last page.')
     })
 
-    it('refuses after_sys_id with a query that has its own order, or with offset', async () => {
-      for (const args of [{ query: 'ORDERBYnumber', after_sys_id: 'a'.repeat(32) }, { after_sys_id: 'a'.repeat(32), offset: 20 }]) {
+    it('refuses after_sys_id with a query that has its own order', async () => {
+      for (const args of [{ query: 'ORDERBYnumber', after_sys_id: 'a'.repeat(32) }, { query: 'a=1^NQb=2', after_sys_id: 'a'.repeat(32) }]) {
         const result = await callTool(args)
         expect(result.isError).toBe(true)
         expect(text(result)).toContain('after_sys_id reads the next records in sys_id order')

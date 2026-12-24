@@ -116,7 +116,7 @@ export function registerListInstanceTablesTool(server: McpServer): void {
         lines.push("");
         lines.push(`=== ${tables.length} table(s) returned ===`);
         // Core returns no total, so only a full page says more may match.
-        const next = (offset ?? 0) + tables.length;
+        const next = (offset ?? 0) + limit;
         lines.push(moreFromPage(tables.length, limit, nextPage("list_instance_tables", next), next).line);
 
         return {
@@ -232,7 +232,7 @@ export function registerListPluginsTool(server: McpServer): void {
         lines.push("");
         lines.push(`=== ${plugins.length} plugin(s) returned ===`);
         // Core returns no total, so only a full page says more may match.
-        const next = (offset ?? 0) + plugins.length;
+        const next = (offset ?? 0) + limit;
         lines.push(moreFromPage(plugins.length, limit, nextPage("list_plugins", next), next).line);
 
         return {

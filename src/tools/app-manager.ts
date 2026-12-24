@@ -299,7 +299,7 @@ export function registerSearchStoreAppsTool(server: McpServer): void {
         if (search_key) lines.push(`Search: "${search_key}"`);
         lines.push(`Found: ${apps.length} application(s)`);
         // Core drops the total the Store response carries, so only a full page says more may match.
-        lines.push(moreFromPage(apps.length, limit, nextPage("search_store_apps", offset + apps.length), offset + apps.length).line);
+        lines.push(moreFromPage(apps.length, limit, nextPage("search_store_apps", offset + limit), offset + limit).line);
 
         for (let i = 0; i < apps.length; i++) {
           const app = apps[i];

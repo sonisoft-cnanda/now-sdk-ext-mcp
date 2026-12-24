@@ -157,7 +157,7 @@ export function registerFindAtfTestsTool(server: McpServer): void {
         lines.push(`Found: ${tests.length} test(s)${total === undefined ? "" : ` of ${total} matching`}`);
         lines.push(total === undefined
           ? moreFromPage(tests.length, limit, nextPage("find_atf_tests", offset + tests.length), offset + tests.length).line
-          : moreFromTotal("find_atf_tests", tests.length, total, offset).line);
+          : moreFromTotal("find_atf_tests", tests.length, total, { limit, offset }).line);
 
         if (tests.length === 0) {
           lines.push("");

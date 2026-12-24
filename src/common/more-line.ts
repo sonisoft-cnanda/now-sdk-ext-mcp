@@ -34,17 +34,18 @@ export const MORE_NONE = "More: none.";
  * @param tool the tool's name, for "Call <tool> again".
  * @param shown records on this page.
  * @param total records that match in all.
- * @param offset the offset this page was read at, when the tool takes one; undefined when it does not.
+ * @param page the offset this page was read at and its limit, when the tool takes an offset; undefined when it does not.
  * @param atLeast the total is a lower bound (the reader stopped counting).
+ *
+ * The instance applies the limit before it drops the records the user may not read: a window of 20 can come back with
+ * 19, or with none, and more behind it. So the next page starts after the window, not after the last record shown.
  */
-export function moreFromTotal(tool: string, shown: number, total: number, offset?: number, atLeast = false): More {
-  const start = offset ?? 0;
-  const left = total - start - shown;
-  // An empty page past the start says nothing about the rest; there is no next offset to give from it.
-  if (left <= 0 || (shown === 0 && start > 0)) return { line: MORE_NONE, more: false, total };
+export function moreFromTotal(tool: string, shown: number, total: number, page?: { limit: number; offset: number }, atLeast = false): More {
+  const next = page ? page.offset + page.limit : shown;
+  const left = total - next;
+  if (left <= 0) return { line: MORE_NONE, more: false, total };
   const count = `${atLeast ? "at least " : ""}${left} more match`;
-  if (offset === undefined) return { line: `More: ${count}. Narrow the query or raise limit.`, more: true, total };
-  const next = start + shown;
+  if (!page) return { line: `More: ${count}. Narrow the query or raise limit.`, more: true, total };
   return { line: `More: ${count}. Call ${tool} again with the same arguments and offset ${next}.`, more: true, total, next_offset: next };
 }
 

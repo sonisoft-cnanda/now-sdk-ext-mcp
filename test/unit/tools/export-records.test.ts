@@ -81,9 +81,29 @@ describe('export_records', () => {
 
   it('says how many it did not write when max_records stopped it, and how many the user may not read', async () => {
     exportRecords.mockResolvedValueOnce({ file: path.join(dir, 'a.csv'), format: 'csv', written: 100, read: 100, pages: 1, repeated: 0, more: true, total: 611, bySysId: true, preview: [] });
-    expect(text(await call({ file: path.join(dir, 'a.csv'), max_records: 100 }))).toContain('More: 511 more match. Stopped at max_records 100;');
+    expect(text(await call({ file: path.join(dir, 'a.csv'), max_records: 100 }))).toContain('More: 511 more match. Stopped at max_records 100. To have them all, export again to a new file without max_records.');
     exportRecords.mockResolvedValueOnce({ file: path.join(dir, 'b.jsonl'), format: 'jsonl', written: 600, read: 600, pages: 1, repeated: 0, more: false, total: 611, bySysId: true, preview: [] });
     expect(text(await call({ file: path.join(dir, 'b.jsonl') }))).toContain('11 counted by the instance were not returned: records this user may not read.');
+  });
+
+  it('names a resume that does not write the first records again, and offers append only where it works', async () => {
+    const stopped = { written: 100, read: 100, pages: 1, repeated: 0, more: true, total: 611, bySysId: true, preview: [], next: { afterSysId: 'c'.repeat(32) } };
+    exportRecords.mockResolvedValueOnce({ ...stopped, file: path.join(dir, 'a.jsonl'), format: 'jsonl' });
+    const first = text(await call({ file: path.join(dir, 'a.jsonl'), max_records: 100 }));
+    expect(first).toContain(`For the rest, call export_records again with after_sys_id ${'c'.repeat(32)} and another file.`);
+    process.env.NEX_EXPORT_DIR = dir;
+    exportRecords.mockResolvedValueOnce({ ...stopped, file: path.join(dir, 'b.jsonl'), format: 'jsonl' });
+    expect(text(await call({ file: path.join(dir, 'b.jsonl'), max_records: 100 }))).toContain('and another file, or this file with append.');
+    exportRecords.mockResolvedValueOnce({ ...stopped, file: path.join(dir, 'c.json'), format: 'json' });
+    expect(text(await call({ file: path.join(dir, 'c.json'), max_records: 100 }))).toContain('and another file.');
+    await call({ file: path.join(dir, 'd.jsonl'), after_sys_id: 'c'.repeat(32) });
+    expect(exportRecords.mock.calls[3][1]).toMatchObject({ afterSysId: 'c'.repeat(32) });
+  });
+
+  it('is never replayed on a connection error: a page already in the file would be written twice', async () => {
+    await call({ file: path.join(dir, 'once.jsonl') });
+    // The field check may be retried; the export runs with retry off.
+    expect(retry.mock.calls.map(args => (args as unknown[])[2])).toEqual([undefined, { retry: false }]);
   });
 
   it('refuses an unknown field before anything is written', async () => {

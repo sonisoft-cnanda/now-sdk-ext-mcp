@@ -65,7 +65,7 @@ export function registerListCatalogItemsTool(server: McpServer): void {
         });
 
         // Core returns no total, so only a full page says more may match.
-        const more = moreFromPage(results.length, limit, nextPage("list_catalog_items", offset + results.length), offset + results.length).line;
+        const more = moreFromPage(results.length, limit, nextPage("list_catalog_items", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
             content: [{ type: "text" as const, text: `No catalog items found.\n${more}` }],
@@ -209,7 +209,7 @@ export function registerListCatalogCategoriesTool(server: McpServer): void {
         });
 
         // Core returns no total, so only a full page says more may match.
-        const more = moreFromPage(results.length, limit, nextPage("list_catalog_categories", offset + results.length), offset + results.length).line;
+        const more = moreFromPage(results.length, limit, nextPage("list_catalog_categories", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
             content: [{ type: "text" as const, text: `No catalog categories found.\n${more}` }],

@@ -65,32 +65,38 @@ export function registerExportRecordsTool(server: McpServer): void {
           .min(1)
           .optional()
           .describe("Stop after this many records. Omitted: every matching record."),
+        after_sys_id: z
+          .string()
+          .regex(/^[0-9a-f]{32}$/i)
+          .optional()
+          .describe("Resume an export that max_records stopped: only the records after this sys_id, as its result named it under 'More:'. Not with an ORDERBY or ^NQ in the query."),
         validate: z.boolean().default(true).describe("Check the fields of query and fields against the table first. Default true."),
       },
     },
-    async ({ instance, table, query, fields, file, append, display_value, page_size, max_records, validate }) => {
+    async ({ instance, table, query, fields, file, append, display_value, page_size, max_records, after_sys_id, validate }) => {
       try {
         // Before anything is read: where the records may go.
         const target = await checkExportFile(file, append);
         const notChecked: string[] = [];
-        const result = await withConnectionRetry(instance, async snInstance => {
-          if (validate !== false) {
-            try {
-              const check = await checkQueryFields(table, query, fieldList(fields), queryFieldReader(snInstance));
-              if (check.unknown.length) {
-                throw new Error(
-                  check.unknown
-                    .map(entry => `unknown field '${entry.field}' on ${entry.table}${entry.path !== entry.field ? `, in '${entry.path}'` : ""}${entry.suggestion ? ` (did you mean ${entry.suggestion}?)` : ""}`)
-                    .join("; ") + ". Nothing was written. lookup_columns lists the table's columns; validate: false skips the check."
-                );
-              }
-              if (check.schemaError) notChecked.push(`the fields were not checked: ${check.schemaError}`);
-            } catch (error) {
-              if (isPolicyRefusal(error) || (error instanceof Error && error.message.startsWith("unknown field"))) throw error;
-              notChecked.push(`the fields were not checked: ${error instanceof Error ? error.message : "the columns could not be read"}`);
+        if (validate !== false) await withConnectionRetry(instance, async snInstance => {
+          try {
+            const check = await checkQueryFields(table, query, fieldList(fields), queryFieldReader(snInstance));
+            if (check.unknown.length) {
+              throw new Error(
+                check.unknown
+                  .map(entry => `unknown field '${entry.field}' on ${entry.table}${entry.path !== entry.field ? `, in '${entry.path}'` : ""}${entry.suggestion ? ` (did you mean ${entry.suggestion}?)` : ""}`)
+                  .join("; ") + ". Nothing was written. lookup_columns lists the table's columns; validate: false skips the check."
+              );
             }
+            if (check.schemaError) notChecked.push(`the fields were not checked: ${check.schemaError}`);
+          } catch (error) {
+            if (isPolicyRefusal(error) || (error instanceof Error && error.message.startsWith("unknown field"))) throw error;
+            notChecked.push(`the fields were not checked: ${error instanceof Error ? error.message : "the columns could not be read"}`);
           }
-          return exportRecords(snInstance, {
+        });
+        // On its own, and not replayed: a page that is in the file already would be written a second time.
+        const result = await withConnectionRetry(instance, snInstance =>
+          exportRecords(snInstance, {
             table,
             query: query ?? "",
             fields: fieldList(fields),
@@ -100,8 +106,8 @@ export function registerExportRecordsTool(server: McpServer): void {
             file: target,
             format: recordFileFormat(target),
             append,
-          });
-        });
+            ...(after_sys_id ? { afterSysId: after_sys_id } : {}),
+          }), { retry: false });
 
         // Counted by the instance and not returned: records this user may not read. Known only when everything was read.
         const unreturned = !result.more && result.total !== undefined ? Math.max(result.total - result.read - result.repeated, 0) : 0;
@@ -110,8 +116,14 @@ export function registerExportRecordsTool(server: McpServer): void {
           `Wrote ${result.written} record${result.written === 1 ? "" : "s"}${of} to ${result.file}`,
           `Format: ${describeRecordFileFormat(result.format)}. Pages read: ${result.pages}.${fields ? ` Fields: ${fieldList(fields).join(", ")}.` : ""}`,
           result.more
-            ? `More: ${result.total === undefined ? "more records may match" : `${Math.max(result.total - result.read, 0)} more match`}. Stopped at max_records ${max_records}; raise it, or call export_records again with append to add the rest.`
-            : "More: none. Every matching record this user may read is in the file.",
+            ? `More: ${result.total === undefined ? "more records may match" : `${Math.max(result.total - result.read, 0)} more match`}. ` +
+              (max_records !== undefined && result.read >= max_records ? `Stopped at max_records ${max_records}. ` : "") +
+              (result.next && "afterSysId" in result.next
+                ? `For the rest, call export_records again with after_sys_id ${result.next.afterSysId} and another file${canAppend(result.format) ? ", or this file with append" : ""}.`
+                : "To have them all, export again to a new file without max_records.")
+            : after_sys_id
+              ? "More: none. Every record after that sys_id that matches and this user may read is in the file."
+              : "More: none. Every matching record this user may read is in the file.",
         ];
         if (unreturned) lines.push(`${unreturned} counted by the instance were not returned: records this user may not read.`);
         if (result.repeated) lines.push(`${result.repeated} record(s) were read twice while the pages were read (the table changed meanwhile) and written once.`);
@@ -129,6 +141,9 @@ export function registerExportRecordsTool(server: McpServer): void {
     }
   );
 }
+
+/** Whether this server can add to a file of this format: see checkExportFile. */
+const canAppend = (format: string): boolean => format !== "json" && process.env.NEX_EXPORT_DIR !== undefined;
 
 /** Why a file was refused, said to the model. Never names a parameter it could set to get around the server's limits. */
 class ExportFileError extends Error {}

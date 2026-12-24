@@ -73,7 +73,7 @@ export function registerLookupAppTool(server: McpServer): void {
         "  - sys_store_app: Applications installed from the ServiceNow Store or company app repo\n" +
         "- sys_plugins: Platform plugins\n\n" +
         "Key use cases:\n" +
-        "- Find an application's sys_id to pass as the `scope` parameter to execute_script " +
+        "- Find an application's sys_id to pass as the `scope` of a background script " +
         "(to run scripts within that application's scope)\n" +
         "- Check whether a specific app or plugin is installed/active on the instance\n" +
         "- Look up version, scope namespace, and vendor info for any application or plugin",
@@ -275,7 +275,7 @@ export function registerLookupAppTool(server: McpServer): void {
         if (apps.length > 0) {
           lines.push("");
           lines.push(
-            "Tip: Use an application's sys_id as the `scope` parameter in execute_script " +
+            "Tip: Use an application's sys_id as the `scope` of a background script " +
               "to run scripts within that application's scope."
           );
         }

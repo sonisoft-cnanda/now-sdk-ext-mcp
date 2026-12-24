@@ -64,7 +64,7 @@ export function registerListKnowledgeBasesTool(server: McpServer): void {
         });
 
         // Core returns no total, so only a full page says more may match.
-        const more = moreFromPage(results.length, limit, nextPage("list_knowledge_bases", offset + results.length), offset + results.length).line;
+        const more = moreFromPage(results.length, limit, nextPage("list_knowledge_bases", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
             content: [{ type: "text" as const, text: `No knowledge bases found.\n${more}` }],
@@ -187,7 +187,7 @@ export function registerListKbCategoriesTool(server: McpServer): void {
         });
 
         // Core returns no total, so only a full page says more may match.
-        const more = moreFromPage(results.length, limit, nextPage("list_kb_categories", offset + results.length), offset + results.length).line;
+        const more = moreFromPage(results.length, limit, nextPage("list_kb_categories", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
             content: [{ type: "text" as const, text: `No categories found.\n${more}` }],
@@ -331,7 +331,7 @@ export function registerListKbArticlesTool(server: McpServer): void {
         });
 
         // Core returns no total, so only a full page says more may match.
-        const more = moreFromPage(results.length, limit, nextPage("list_kb_articles", offset + results.length), offset + results.length).line;
+        const more = moreFromPage(results.length, limit, nextPage("list_kb_articles", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
             content: [{ type: "text" as const, text: `No articles found.\n${more}` }],

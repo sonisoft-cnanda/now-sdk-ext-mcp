@@ -671,7 +671,7 @@ Found: 3 result(s)
 
 === 3 result(s) found ===
 
-Tip: Use an application's sys_id as the `scope` parameter in execute_script to run scripts within that application's scope.
+Tip: Use an application's sys_id as the `scope` of a background script to run scripts within that application's scope.
 ```
 
 ---
