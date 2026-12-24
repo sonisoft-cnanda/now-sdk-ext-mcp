@@ -1349,7 +1349,7 @@ Step 4: Test with execute_script
 # Create an article
 → create_kb_article(short_description: "VPN Troubleshooting Guide", knowledge_base_sys_id: "<kb-id>", category_sys_id: "<cat-id>", text: "<p>Steps to troubleshoot VPN...</p>")
 
-# Publish when ready
+# Publish when ready (where the base requires approval it goes to review instead; the result says which)
 → publish_kb_article(sys_id: "<article-id>")
 ```
 

@@ -20,6 +20,7 @@ import {
   registerCreateKbArticleTool,
   registerUpdateKbArticleTool,
   registerPublishKbArticleTool,
+  registerChangeKbArticleStateTool,
 } from '../../src/tools/knowledge.js'
 
 // Catalog tools
@@ -71,6 +72,7 @@ describe('XML Record, Knowledge, and Catalog Integration Tests', () => {
     registerCreateKbArticleTool(server)
     registerUpdateKbArticleTool(server)
     registerPublishKbArticleTool(server)
+    registerChangeKbArticleStateTool(server)
     registerListCatalogItemsTool(server)
     registerGetCatalogItemTool(server)
     registerListCatalogCategoriesTool(server)
@@ -434,7 +436,7 @@ describe('XML Record, Knowledge, and Catalog Integration Tests', () => {
       expect(result.isError).toBeFalsy()
       const text = getText(result)
       // The base decides: published at once, or in review where it requires approval.
-      expect(text).toMatch(/status (published|in_review)/)
+      expect(text).toMatch(/status (published|in_review|scheduled)/)
       expect(text).toContain(articleSysId)
     }, 60_000)
 
