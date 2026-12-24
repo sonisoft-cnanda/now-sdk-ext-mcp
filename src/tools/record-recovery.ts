@@ -50,7 +50,7 @@ const mismatch = "Nothing was changed: confirm does not match, so what would cha
 /** A failed change. One whose outcome is not known says so in words of its own, whatever the message was cut to. */
 function changeFailure(tool: string, error: unknown, look: string) {
   const advice = `OUTCOME UNKNOWN: it may have been applied. Do not call this again; ${look}`;
-  const stopped = scriptStopResult(error);
+  const stopped = scriptStopResult(error, ".");
   if (stopped) return failure([stopped.content[0].text, advice]);
   const unknown = codeOf(error) === "NEX_ROLLBACK_OUTCOME_UNKNOWN" || (error as { reason?: unknown } | null)?.reason === "outcome_unknown";
   return failure([refused(tool, error), ...(unknown ? [advice] : [])]);
@@ -171,10 +171,10 @@ export function registerFindRecordReferencesTool(server: McpServer): void {
     },
     async ({ instance, table, sys_id, where, scripts, limit }) => {
       if (scripts && where !== "configuration") return failure(['Error (find_record_references): scripts needs where: "configuration". Nothing was sent.']);
+      // Outside the call, so that a reconnect does not start the time again.
+      const signal = AbortSignal.timeout(SEARCH_MS);
       try {
-        const result = await withConnectionRetry(instance, (sn) =>
-          new ReferenceFinder(sn).findReferences({ table, sysId: sys_id, where, scripts, limit, signal: AbortSignal.timeout(SEARCH_MS) })
-        );
+        const result = await withConnectionRetry(instance, (sn) => new ReferenceFinder(sn).findReferences({ table, sysId: sys_id, where, scripts, limit, signal }));
         const { records, sources } = result;
         const missed = sources.filter((s) => s.status !== "counted");
         const more = sources.filter((s) => (s.count ?? 0) > records.filter((r) => r.via.some((via) => via.startsWith(`${s.table}.`))).length);

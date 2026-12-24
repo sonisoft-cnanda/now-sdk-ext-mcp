@@ -112,6 +112,7 @@ describe('restore_deleted_record', () => {
     const r = await call('restore_deleted_record', { ...target, confirm })
     expect(r.isError).toBe(true)
     expect(r.text).toMatch(message)
+    expect(r.text).not.toMatch(/running it again|run it again before/)
   })
 })
 
