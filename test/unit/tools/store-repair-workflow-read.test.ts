@@ -236,14 +236,14 @@ describe('workflow lists say whether more may match', () => {
     wm.findWorkflows.mockResolvedValue(workflows(3))
     expect((await call('list_workflows', { limit: 3 })).text).toMatch(/\nMore: more may match \(the result reached limit 3\)\. Narrow with name or table, or raise limit \(max 500\)\.$/)
     wm.findWorkflows.mockResolvedValue(workflows(49))
-    expect((await call('list_workflows', {})).text).toMatch(/\nMore: none\.$/)
+    expect((await call('list_workflows', {})).text).toMatch(/\nMore: none seen [^\n]*$/)
   })
 
   it('list_workflow_activity_types: core\'s cap of 500, said after the fence', async () => {
     wm.listActivityDefinitions.mockResolvedValue(types(500))
     expect((await call('list_workflow_activity_types', {})).text).toMatch(/\[end [0-9a-f]{12}\][^\n]*\nMore: more may match \(the result reached limit 500\)\. Narrow with name, category or core_only\.$/)
     wm.listActivityDefinitions.mockResolvedValue(types(2))
-    expect((await call('list_workflow_activity_types', {})).text).toMatch(/\[end [0-9a-f]{12}\][^\n]*\nMore: none\.$/)
+    expect((await call('list_workflow_activity_types', {})).text).toMatch(/\[end [0-9a-f]{12}\][^\n]*\nMore: none seen [^\n]*$/)
   })
 
   it('list_workflow_activity_types usage: the JSON keeps its keys and adds more and total', async () => {

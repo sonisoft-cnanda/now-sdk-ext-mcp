@@ -24,6 +24,7 @@ import { registerGetPolicyStatusTool } from "./tools/policy-status.js";
 import { registerGetAuthStatusTool } from "./tools/auth-status.js";
 import { resolveToolPackage, reportResolution } from "./common/tool-packages.js";
 import { serverInstructions } from "./common/instructions.js";
+import { setSessionTools } from "./common/session-tools.js";
 import { readServerVersion } from "./common/version.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
@@ -63,6 +64,7 @@ registerServiceNowResources(server);
 // filtering after the fact would still pay the import cost and still advertise
 // the tools in tools/list.
 reportResolution(activePackage);
+setSessionTools(activePackage.tools);
 
 // Registered through the guard, not the server directly. The Proxy intercepts
 // registerTool and wraps each handler with a permission check — a tool cannot opt out,

@@ -35,8 +35,8 @@ describe('list_attachments says whether more may exist', () => {
 
   it('a short page, or none, says none', async () => {
     listAttachments.mockResolvedValue(rows(2, attachment));
-    expect(await call({ limit: 3 })).toMatch(/\n\nMore: none\.$/);
+    expect(await call({ limit: 3 })).toMatch(/\n\nMore: none seen [^\n]*$/);
     listAttachments.mockResolvedValue([]);
-    expect(await call({})).toMatch(/No attachments found on this record\.\n\nMore: none\.$/);
+    expect(await call({})).toMatch(/No attachments found on this record\.\n\nMore: none seen [^\n]*$/);
   });
 });

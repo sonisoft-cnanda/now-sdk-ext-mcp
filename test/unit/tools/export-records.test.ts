@@ -100,10 +100,28 @@ describe('export_records', () => {
     expect(exportRecords.mock.calls[3][1]).toMatchObject({ afterSysId: 'c'.repeat(32) });
   });
 
-  it('is never replayed on a connection error: a page already in the file would be written twice', async () => {
-    await call({ file: path.join(dir, 'once.jsonl') });
-    // The field check may be retried; the export runs with retry off.
-    expect(retry.mock.calls.map(args => (args as unknown[])[2])).toEqual([undefined, { retry: false }]);
+  it('is tried again on a stale connection only while nothing was written', async () => {
+    // As withConnectionRetry does it: once more after a connection error.
+    retry.mockImplementation(async (_alias, operation) => {
+      try { return await operation({} as ServiceNowInstance); } catch { return operation({} as ServiceNowInstance); }
+    });
+    exportRecords.mockRejectedValueOnce(new Error('fetch failed'));
+    expect((await call({ file: path.join(dir, 'fresh.jsonl'), validate: false })).isError).toBeFalsy();
+    expect(exportRecords).toHaveBeenCalledTimes(2);
+    // A page is in the file: a second run would write it twice.
+    exportRecords.mockClear();
+    exportRecords.mockImplementationOnce(async (_instance, options) => { fs.writeFileSync(options.file, '{"a":1}\n'); throw new Error('fetch failed; the file holds the 1 record read before that.'); });
+    const result = await call({ file: path.join(dir, 'part.jsonl'), validate: false });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('holds the 1 record read before that');
+    expect(exportRecords).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a long record out of the preview', async () => {
+    exportRecords.mockResolvedValueOnce({ file: path.join(dir, 'a.jsonl'), format: 'jsonl', written: 1, read: 1, pages: 1, repeated: 0, more: false, total: 1, bySysId: true, preview: [{ script: 'x'.repeat(5000) }] });
+    const output = text(await call({ file: path.join(dir, 'a.jsonl') }));
+    expect(output).toContain('... (5013 characters)');
+    expect(output.length).toBeLessThan(1500);
   });
 
   it('refuses an unknown field before anything is written', async () => {

@@ -39,9 +39,9 @@ describe('get_cmdb_relationships says whether more may exist', () => {
 
   it('short directions, or none, say none', async () => {
     getRelationships.mockResolvedValue({ ci: { sys_id: CI }, relationships: [...rows(1, rel('downstream')), ...rows(1, rel('upstream'))] });
-    expect(await call('get_cmdb_relationships', { limit: 2 })).toMatch(/\n\nMore: none\.$/);
+    expect(await call('get_cmdb_relationships', { limit: 2 })).toMatch(/\n\nMore: none seen [^\n]*$/);
     getRelationships.mockResolvedValue({ ci: { sys_id: CI }, relationships: [] });
-    expect(await call('get_cmdb_relationships', {})).toMatch(/No relationships found\.\n\nMore: none\.$/);
+    expect(await call('get_cmdb_relationships', {})).toMatch(/No relationships found\.\n\nMore: none seen [^\n]*$/);
   });
 });
 
@@ -60,6 +60,6 @@ describe('traverse_cmdb_graph says whether more may exist, in place of its trunc
 
   it('a complete traversal says none', async () => {
     traverseGraph.mockResolvedValue(graph());
-    expect(await call('traverse_cmdb_graph', {})).toContain('API calls made: 1\nMore: none.\n');
+    expect(await call('traverse_cmdb_graph', {})).toContain('API calls made: 1\nMore: none seen. At most 100 relationships per node');
   });
 });

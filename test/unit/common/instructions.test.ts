@@ -33,8 +33,8 @@ describe('server instructions', () => {
   });
 });
 
-/** Left out on purpose: undoing a revert runs a script on the instance, which a change manager's session does not get. */
-const WITHHELD = new Set(['change_manager: revert_record_version points at rollback_script_execution']);
+/** Left out on purpose: a revert runs a script on the instance, which a change manager's session does not get. */
+const WITHHELD = new Set(['change_manager: list_record_versions points at revert_record_version']);
 
 describe('a role package has the tools its own tools point at', () => {
   const all = allToolNames();

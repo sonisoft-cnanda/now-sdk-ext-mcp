@@ -933,9 +933,9 @@ describe('get_flow_logs says whether the run may have more entries', () => {
 
   it('a short read, against the default limit of 100 too, says none', async () => {
     mockGetFlowLogs.mockResolvedValue(logs(4))
-    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT, limit: 5 } }))).toMatch(/\n\nMore: none\.$/)
+    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT, limit: 5 } }))).toMatch(/\n\nMore: none seen [^\n]*$/)
     mockGetFlowLogs.mockResolvedValue(logs(99))
-    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT } }))).toMatch(/\n\nMore: none\.$/)
+    expect(textOf(await client.callTool({ name: 'get_flow_logs', arguments: { context_id: CONTEXT } }))).toMatch(/\n\nMore: none seen [^\n]*$/)
   })
 
   it('a failed read says nothing about more', async () => {

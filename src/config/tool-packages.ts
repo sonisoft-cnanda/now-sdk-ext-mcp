@@ -334,9 +334,9 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "workflows (including authoring and publishing flows, running and testing them, " +
             "and sending flow messages, which need execute), and the app repo.",
         tools: [
+            "get_acl",
             ...LOOKUP_TOOLS,
             "list_record_versions",
-            "revert_record_version",
             "describe_table",
             "discover_table_schema",
             "discover_table_behavior",
@@ -407,6 +407,7 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "inspect, diagnose and delete flows and custom actions, plus the schema and " +
             "logs needed to debug them.",
         tools: [
+            "get_acl",
             ...LOOKUP_TOOLS,
             ...WORKING_SET_TOOLS,
             "execute_flow",

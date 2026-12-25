@@ -33,8 +33,8 @@ describe('list_scoped_apps says whether more may exist', () => {
 
   it('a short page, or none, says none', async () => {
     listApplications.mockResolvedValue(rows(2, app));
-    expect(await call({ limit: 3 })).toMatch(/\nMore: none\.$/);
+    expect(await call({ limit: 3 })).toMatch(/\nMore: none seen [^\n]*$/);
     listApplications.mockResolvedValue([]);
-    expect(await call({})).toBe('No scoped applications found matching the criteria.\nMore: none.');
+    expect(await call({})).toBe('No scoped applications found matching the criteria.\nMore: none seen (no count available; records this user may not read are left out unsaid).');
   });
 });

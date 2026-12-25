@@ -35,8 +35,8 @@ describe('list_transactions says whether more may be running', () => {
 
   it('a short page, or none, says none', async () => {
     getTransactions.mockResolvedValue(rows(1, transaction));
-    expect(await call({ limit: 2 })).toMatch(/\nMore: none\.$/);
+    expect(await call({ limit: 2 })).toMatch(/\nMore: none seen [^\n]*$/);
     getTransactions.mockResolvedValue([]);
-    expect(await call({})).toBe('0 active transactions\nMore: none.');
+    expect(await call({})).toBe('0 active transactions\nMore: none seen (no count available; records this user may not read are left out unsaid).');
   });
 });

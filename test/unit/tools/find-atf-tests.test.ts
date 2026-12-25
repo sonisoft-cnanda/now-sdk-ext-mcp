@@ -417,6 +417,6 @@ describe('find_atf_tests says whether more match', () => {
 
   it('without a total, says none on a short page', async () => {
     mockGet.mockResolvedValue({ status: 200, bodyObject: { result: tests(3) } })
-    expect(await call({ limit: 5 })).toContain('Found: 3 test(s)\nMore: none.')
+    expect(await call({ limit: 5 })).toContain('Found: 3 test(s)\nMore: none seen (no count available; records this user may not read are left out unsaid).')
   })
 })

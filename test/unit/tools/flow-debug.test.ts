@@ -211,7 +211,7 @@ describe('debug_flow_cancel and list_flow_debug_sessions', () => {
     expect(text).toMatch(/^1 open debug run\(s\), newest first:\n\[data [0-9a-f]{12}\] Open debug runs below/)
     expect((await call('list_flow_debug_sessions', { created_by: 'a b' })).isError).toBe(true)
     dbg.listSessions.mockResolvedValue([])
-    expect((await call('list_flow_debug_sessions', {})).text).toBe('No open debug runs.\nMore: none.')
+    expect((await call('list_flow_debug_sessions', {})).text).toBe('No open debug runs.\nMore: none seen (no count available; records this user may not read are left out unsaid).')
   })
 })
 
@@ -243,6 +243,6 @@ describe('list_flow_debug_sessions says whether older open runs may exist', () =
 
   it('a short list says none', async () => {
     dbg.listSessions.mockResolvedValue(sessions(3))
-    expect((await call('list_flow_debug_sessions', {})).text).toMatch(/\nMore: none\.$/)
+    expect((await call('list_flow_debug_sessions', {})).text).toMatch(/\nMore: none seen [^\n]*$/)
   })
 })

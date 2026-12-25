@@ -3,6 +3,7 @@ import { z } from "zod";
 import { EffectiveSchema, isPolicyRefusal, isTableReadError, SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
 import { fieldLine, toSchemaDocument } from "../common/effective-schema.js";
 import { withConnectionRetry } from "../common/connection.js";
+import { hasTool } from "../common/session-tools.js";
 import { annotationsFor } from "../common/annotations.js";
 
 /**
@@ -18,7 +19,7 @@ import { annotationsFor } from "../common/annotations.js";
  */
 function notFoundAdvice(error: unknown): string {
   return isTableReadError(error) && error.warning.code === "not_found"
-    ? " Find the table's name with lookup_table, which searches names and labels."
+    ? hasTool("lookup_table") ? " Find the table's name with lookup_table, which searches names and labels." : " Give the table's name, such as cmdb_ci, not its label."
     : "";
 }
 
@@ -287,7 +288,7 @@ export function registerExplainFieldTool(server: McpServer): void {
               text: (found.unread
                 ? `No column "${field}" among the columns of ${table} that could be read, but not all of them could: ${found.unread}`
                 : `Table ${table} has no column "${field}", on itself or on the tables it extends.`) +
-                `${close.length ? ` Similar: ${close.join(", ")}.` : ""} List its columns with discover_table_schema {table: "${table}"}.`,
+                `${close.length ? ` Similar: ${close.join(", ")}.` : ""}${hasTool("discover_table_schema") ? ` List its columns with discover_table_schema {table: "${table}"}.` : ""}`,
             }],
             isError: true,
           };
@@ -337,7 +338,7 @@ export function registerExplainFieldTool(server: McpServer): void {
           lines.push(`=== ${explanation.choices.length} choice(s) ===`);
         } else if (column.choices && column.choices.count > 0) {
           lines.push(`Choices: ${column.choices.count}, too many to list here. Read them with query_table {table: "sys_choice", ` +
-            `query: "name=${column.choices.table}^element=${field}^inactive!=true", fields: "label,value,language"}, or write them to a file with export_records.`);
+            `query: "name=${column.choices.table}^element=${field}^inactive!=true", fields: "label,value,language"}${hasTool("export_records") ? ", or write them to a file with export_records" : ""}.`);
         }
         // What was not read can change the answer: an override that was not seen leaves the inherited setting.
         for (const warning of found.warnings ?? []) lines.push(`Incomplete: ${warning}`);

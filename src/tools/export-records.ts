@@ -8,11 +8,12 @@ import {
   isPolicyRefusal,
   queryFieldReader,
   recordFileFormat,
-  RecordFileError,
-} from "@sonisoft/now-sdk-ext-core";
+  RecordFileError, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
+import fs from "node:fs";
 import { access, constants, lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { withConnectionRetry } from "../common/connection.js";
+import { hasTool } from "../common/session-tools.js";
 import { annotationsFor } from "../common/annotations.js";
 
 /**
@@ -78,25 +79,36 @@ export function registerExportRecordsTool(server: McpServer): void {
         // Before anything is read: where the records may go.
         const target = await checkExportFile(file, append);
         const notChecked: string[] = [];
-        if (validate !== false) await withConnectionRetry(instance, async snInstance => {
+        // Inside the operation that is tried again, as in query_table: a check that failed on a stale connection must
+        // not let an unchecked query through on the fresh one.
+        const checkFieldsOn = async (snInstance: ServiceNowInstance): Promise<void> => {
+          if (validate === false) return;
+          notChecked.length = 0;
           try {
             const check = await checkQueryFields(table, query, fieldList(fields), queryFieldReader(snInstance));
             if (check.unknown.length) {
               throw new Error(
                 check.unknown
                   .map(entry => `unknown field '${entry.field}' on ${entry.table}${entry.path !== entry.field ? `, in '${entry.path}'` : ""}${entry.suggestion ? ` (did you mean ${entry.suggestion}?)` : ""}`)
-                  .join("; ") + ". Nothing was written. lookup_columns lists the table's columns; validate: false skips the check."
+                  .join("; ") + `. Nothing was written.${hasTool("lookup_columns") ? " lookup_columns lists the table's columns;" : " explain_field describes one column;"} validate: false skips the check.`
               );
             }
             if (check.schemaError) notChecked.push(`the fields were not checked: ${check.schemaError}`);
+            // As query_table says them: a condition the instance ignores would put other records in the file.
+            notChecked.push(...check.notChecked, ...check.unread.map(condition => `condition '${condition}' could not be read`));
           } catch (error) {
             if (isPolicyRefusal(error) || (error instanceof Error && error.message.startsWith("unknown field"))) throw error;
             notChecked.push(`the fields were not checked: ${error instanceof Error ? error.message : "the columns could not be read"}`);
           }
-        });
-        // On its own, and not replayed: a page that is in the file already would be written a second time.
-        const result = await withConnectionRetry(instance, snInstance =>
-          exportRecords(snInstance, {
+        };
+        // Tried again on a stale connection only while nothing was written: a page that is in the file already would be
+        // written a second time.
+        const before = fileSize(target);
+        let failure: unknown;
+        const result = await withConnectionRetry(instance, async snInstance => {
+          if (failure !== undefined && fileSize(target) !== before) throw failure;
+          await checkFieldsOn(snInstance);
+          return exportRecords(snInstance, {
             table,
             query: query ?? "",
             fields: fieldList(fields),
@@ -107,7 +119,11 @@ export function registerExportRecordsTool(server: McpServer): void {
             format: recordFileFormat(target),
             append,
             ...(after_sys_id ? { afterSysId: after_sys_id } : {}),
-          }), { retry: false });
+          }).catch((error: unknown) => {
+            failure = error;
+            throw error;
+          });
+        });
 
         // Counted by the instance and not returned: records this user may not read. Known only when everything was read.
         const unreturned = !result.more && result.total !== undefined ? Math.max(result.total - result.read - result.repeated, 0) : 0;
@@ -130,7 +146,7 @@ export function registerExportRecordsTool(server: McpServer): void {
         for (const line of new Set(notChecked)) lines.push(`Not checked: ${line}`);
         if (result.preview.length) {
           lines.push(`First ${result.preview.length}:`);
-          for (const record of result.preview) lines.push(JSON.stringify(record));
+          for (const record of result.preview) lines.push(brief(JSON.stringify(record)));
         }
         return { content: [{ type: "text" as const, text: lines.join("\n") }] };
       } catch (error) {
@@ -141,6 +157,13 @@ export function registerExportRecordsTool(server: McpServer): void {
     }
   );
 }
+
+/** The size of a file, or undefined when there is none. */
+const fileSize = (file: string): number | undefined => fs.statSync(file, { throwIfNoEntry: false })?.size;
+
+/** The preview is a look at the shape: a whole script or article per record would defeat the file. */
+const PREVIEW_CHARS = 400;
+const brief = (line: string): string => line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS)}... (${line.length} characters)` : line;
 
 /** Whether this server can add to a file of this format: see checkExportFile. */
 const canAppend = (format: string): boolean => format !== "json" && process.env.NEX_EXPORT_DIR !== undefined;

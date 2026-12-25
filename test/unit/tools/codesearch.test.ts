@@ -982,7 +982,7 @@ describe('code search tools say whether more may match', () => {
 
   it('code_search: fewer records than limit, counted by record not by field, is the end', async () => {
     mockSearch.mockResolvedValue(results(2))
-    expect(textOf(await client.callTool({ name: 'code_search', arguments: { term: 'x', search_group: 'g', limit: 3 } }))).toMatch(/\n\nMore: none\.$/)
+    expect(textOf(await client.callTool({ name: 'code_search', arguments: { term: 'x', search_group: 'g', limit: 3 } }))).toMatch(/\n\nMore: none seen [^\n]*$/)
   })
 
   it('code_search: without a limit it cannot know, and says so', async () => {
@@ -996,6 +996,6 @@ describe('code search tools say whether more may match', () => {
     mockGetSearchGroups.mockResolvedValue(createMockCodeSearchGroups(2))
     expect(textOf(await client.callTool({ name: 'list_code_search_groups', arguments: { limit: 2 } })))
       .toContain('=== 2 group(s) found ===\nMore: more may match (the result reached limit 2). Raise limit.\n')
-    expect(textOf(await client.callTool({ name: 'list_code_search_groups', arguments: {} }))).toContain('=== 2 group(s) found ===\nMore: none.\n')
+    expect(textOf(await client.callTool({ name: 'list_code_search_groups', arguments: {} }))).toContain('=== 2 group(s) found ===\nMore: none seen (no count available; records this user may not read are left out unsaid).\n')
   })
 })

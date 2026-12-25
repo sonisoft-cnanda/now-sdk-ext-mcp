@@ -42,6 +42,6 @@ describe('search_store_apps says whether more may exist', () => {
 
   it('a short page says none', async () => {
     searchApplications.mockResolvedValue(rows(4, app));
-    expect(await call({ limit: 10 })).toContain('Found: 4 application(s)\nMore: none.\n');
+    expect(await call({ limit: 10 })).toContain('Found: 4 application(s)\nMore: none seen (no count available; records this user may not read are left out unsaid).\n');
   });
 });

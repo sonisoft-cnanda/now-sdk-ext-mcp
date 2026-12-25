@@ -607,9 +607,9 @@ describe('knowledge lists say whether more may match', () => {
         expect(textOf(await client.callTool({ name: tool, arguments: { limit: 3, offset: 6 } })))
           .toMatch(new RegExp(`\\n\\nMore: more may match \\(the result reached limit 3\\)\\. Call ${tool} again with the same arguments and offset 9\\.$`))
         mock.mockResolvedValue([row(0)])
-        expect(textOf(await client.callTool({ name: tool, arguments: { limit: 3, offset: 9 } }))).toMatch(/\n\nMore: none\.$/)
+        expect(textOf(await client.callTool({ name: tool, arguments: { limit: 3, offset: 9 } }))).toMatch(/\n\nMore: none seen [^\n]*$/)
         mock.mockResolvedValue([])
-        expect(textOf(await client.callTool({ name: tool, arguments: { offset: 9 } }))).toBe(`${empty}\nMore: none.`)
+        expect(textOf(await client.callTool({ name: tool, arguments: { offset: 9 } }))).toBe(`${empty}\nMore: none seen (no count available; records this user may not read are left out unsaid).`)
       } finally { await client.close(); await server.close() }
     })
   }

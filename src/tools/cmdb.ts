@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CMDBRelationships } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-import { MORE_NONE } from "../common/more-line.js";
+import { MORE_NONE_SEEN } from "../common/more-line.js";
 
 /**
  * Registers the get_cmdb_relationships tool on the MCP server.
@@ -105,7 +105,7 @@ export function registerGetCmdbRelationshipsTool(server: McpServer): void {
         lines.push("");
         lines.push(full.length
           ? `More: more may match (the result reached limit ${limit} ${full.join(" and ")}). Raise limit (max 1000), filter by relation_type, or read cmdb_rel_ci with query_table (parent= or child= the CI), which pages.`
-          : MORE_NONE);
+          : MORE_NONE_SEEN);
 
         return {
           content: [{ type: "text" as const, text: lines.join("\n") }],
@@ -233,7 +233,8 @@ export function registerTraverseCmdbGraphTool(server: McpServer): void {
             ? `More: more may match (the traversal reached max_depth ${max_depth}). Raise max_depth (max 5), or traverse again from a node at depth ${max_depth}.`
             : `More: more may match (the result reached max_nodes ${max_nodes}). Raise max_nodes (max 1000), lower max_depth, filter by relation_type, or traverse again from a node at the edge.`);
         } else {
-          lines.push(MORE_NONE);
+          // Core reads at most 100 relationships of a node in each direction, and does not say when it stopped there.
+          lines.push("More: none seen. At most 100 relationships per node and direction are read; get_cmdb_relationships reads more of one node.");
         }
 
         if (result.nodes && result.nodes.length > 0) {

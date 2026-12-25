@@ -36,7 +36,7 @@ describe('list_instance_tables says whether more may exist', () => {
 
   it('a short page says none', async () => {
     listTables.mockResolvedValue(rows(4, table));
-    expect(await call('list_instance_tables', { limit: 5 })).toMatch(/\nMore: none\.$/);
+    expect(await call('list_instance_tables', { limit: 5 })).toMatch(/\nMore: none seen [^\n]*$/);
   });
 });
 
@@ -54,6 +54,6 @@ describe('list_plugins says whether more may exist', () => {
 
   it('a short page says none', async () => {
     listPlugins.mockResolvedValue(rows(1, plugin));
-    expect(await call('list_plugins', { limit: 5, offset: 5 })).toMatch(/\nMore: none\.$/);
+    expect(await call('list_plugins', { limit: 5, offset: 5 })).toMatch(/\nMore: none seen [^\n]*$/);
   });
 });

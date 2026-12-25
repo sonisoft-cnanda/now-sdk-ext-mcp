@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ScopeManager } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-import { moreFromPage } from "../common/more-line.js";
+import { MORE_NONE_SEEN, moreFromPage } from "../common/more-line.js";
 
 /**
  * Registers the get_current_scope tool on the MCP server.
@@ -235,7 +235,7 @@ export function registerListScopedAppsTool(server: McpServer): void {
             content: [
               {
                 type: "text" as const,
-                text: "No scoped applications found matching the criteria.\nMore: none.",
+                text: `No scoped applications found matching the criteria.\n${MORE_NONE_SEEN}`,
               },
             ],
           };

@@ -5,7 +5,7 @@ import { setLine, workingSetErrorText, workingSetLine } from "./working-set.js";
 import { withConnectionRetry } from "../common/connection.js";
 import { progressReporter } from "../common/progress.js";
 import { annotationsFor } from "../common/annotations.js";
-import { moreFromPage } from "../common/more-line.js";
+import { MORE_NONE_SEEN, moreFromPage } from "../common/more-line.js";
 
 /**
  * Registers the get_current_update_set tool on the MCP server.
@@ -143,7 +143,7 @@ export function registerListUpdateSetsTool(server: McpServer): void {
             content: [
               {
                 type: "text" as const,
-                text: "No update sets found matching the criteria.\nMore: none.",
+                text: `No update sets found matching the criteria.\n${MORE_NONE_SEEN}`,
               },
             ],
           };

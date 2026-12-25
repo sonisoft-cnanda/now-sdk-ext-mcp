@@ -5,6 +5,7 @@ import {
   withConnectionRetry,
   isRetryableResponse,
 } from "../common/connection.js";
+import { hasTool } from "../common/session-tools.js";
 import { annotationsFor } from "../common/annotations.js";
 
 interface TableResponse {
@@ -24,7 +25,7 @@ class UnknownFieldError extends Error {
     super(unknown.map(entry => `unknown field '${entry.field}' on ${entry.table}${entry.path !== entry.field ? `, in '${entry.path}'` : ""}` +
       `${entry.suggestion ? ` (did you mean ${entry.suggestion}?)` : ""}`).join("; ") +
       ". The Table API ignores a condition on a field the table does not have and returns unrelated records, so nothing was queried. " +
-      "lookup_columns lists the table's columns; validate: false skips the check.");
+      `${hasTool("lookup_columns") ? "lookup_columns lists the table's columns" : "explain_field describes one column"}; validate: false skips the check.`);
     this.name = "UnknownFieldError";
   }
 }
@@ -238,7 +239,7 @@ export function registerQueryTableTool(server: McpServer): void {
           : `offset ${page.nextOffset ?? start + limit}`;
         const rest = total === undefined ? "more records may match" : `${total - start - limit} more match`;
         lines.push(page.more
-          ? `More: ${rest}. Call query_table again with the same arguments and ${next}. To read them all into a file instead, call export_records.`
+          ? `More: ${rest}. Call query_table again with the same arguments and ${next}.${hasTool("export_records") ? " To read them all into a file instead, call export_records." : ""}`
           : `More: none. ${start > 0 || after_sys_id ? "This is the last page." : "Every matching record is in this result."}`);
         for (const line of new Set(notChecked)) lines.push(`Not checked: ${line}`);
 

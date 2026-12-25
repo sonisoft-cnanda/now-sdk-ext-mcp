@@ -33,8 +33,8 @@ describe('list_update_sets says whether more may match', () => {
 
   it('a short page, or none, says none', async () => {
     listUpdateSets.mockResolvedValue(rows(2, updateSet));
-    expect(await call({ limit: 3 })).toMatch(/\n\nMore: none\.$/);
+    expect(await call({ limit: 3 })).toMatch(/\n\nMore: none seen [^\n]*$/);
     listUpdateSets.mockResolvedValue([]);
-    expect(await call({})).toBe('No update sets found matching the criteria.\nMore: none.');
+    expect(await call({})).toBe('No update sets found matching the criteria.\nMore: none seen (no count available; records this user may not read are left out unsaid).');
   });
 });

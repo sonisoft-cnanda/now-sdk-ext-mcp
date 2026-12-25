@@ -509,9 +509,9 @@ describe('catalog lists say whether more may match', () => {
       expect(textOf(await client.callTool({ name: 'list_catalog_items', arguments: { offset: 40 } })))
         .toMatch(/\n\nMore: more may match \(the result reached limit 20\)\. Call list_catalog_items again with the same arguments and offset 60\.$/)
       mockListCatalogItems.mockResolvedValue(items(7))
-      expect(textOf(await client.callTool({ name: 'list_catalog_items', arguments: { offset: 40 } }))).toMatch(/\n\nMore: none\.$/)
+      expect(textOf(await client.callTool({ name: 'list_catalog_items', arguments: { offset: 40 } }))).toMatch(/\n\nMore: none seen [^\n]*$/)
       mockListCatalogItems.mockResolvedValue([])
-      expect(textOf(await client.callTool({ name: 'list_catalog_items', arguments: { offset: 60 } }))).toBe('No catalog items found.\nMore: none.')
+      expect(textOf(await client.callTool({ name: 'list_catalog_items', arguments: { offset: 60 } }))).toBe('No catalog items found.\nMore: none seen (no count available; records this user may not read are left out unsaid).')
     } finally { await client.close(); await server.close() }
   })
 
@@ -522,7 +522,7 @@ describe('catalog lists say whether more may match', () => {
       expect(textOf(await client.callTool({ name: 'list_catalog_categories', arguments: { limit: 5 } })))
         .toMatch(/More: more may match \(the result reached limit 5\)\. Call list_catalog_categories again with the same arguments and offset 5\.$/)
       mockListCatalogCategories.mockResolvedValue(categories(4))
-      expect(textOf(await client.callTool({ name: 'list_catalog_categories', arguments: { limit: 5 } }))).toMatch(/More: none\.$/)
+      expect(textOf(await client.callTool({ name: 'list_catalog_categories', arguments: { limit: 5 } }))).toMatch(/More: none seen [^\n]*$/)
     } finally { await client.close(); await server.close() }
   })
 })
