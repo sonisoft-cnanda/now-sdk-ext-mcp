@@ -149,6 +149,16 @@ describe('change_role', () => {
   })
 })
 
+it('an unlock that outlasts the call is unknown and must not be repeated', async () => {
+  inspector.signInState.mockResolvedValue(signIn())
+  const confirm = confirmIn((await call('unlock_user', { user: 'abel' })).text)
+  grants.unlockUser.mockReturnValue(new Promise(() => undefined))
+  const timeout = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => { if (ms && ms > 40_000 && ms <= 45_000) queueMicrotask(callback); return 0 }) as never)
+  try {
+    expect(await call('unlock_user', { user: 'abel', confirm })).toMatchObject({ isError: true, text: expect.stringMatching(/OUTCOME UNKNOWN.*Do not call this again; look at check_user_sign_in/) })
+  } finally { timeout.mockRestore() }
+})
+
 it('unlock_user unlocks only a locked user, with the value for that user and instance', async () => {
   inspector.signInState.mockResolvedValue(signIn())
   grants.unlockUser.mockResolvedValue({ unlocked: true })

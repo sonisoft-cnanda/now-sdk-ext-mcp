@@ -214,6 +214,7 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     decide_skipped_update: OVERWRITE_ONCE,
 
     // ---- access
+    // Its one read as the user also needs `write`, which core asks for; without it the rest of the answer stands.
     check_access: READ_BY_SCRIPT,
     list_field_access_rules: READ,
     list_user_roles: READ,

@@ -109,6 +109,18 @@ const METADATA_TOOLS = [
     "set_list_layout",
 ];
 
+/** They explain what users may see and do, and change nothing. */
+const ACCESS_READ_TOOLS = [
+    "check_access",
+    "list_field_access_rules",
+    "list_user_roles",
+    "list_role_holders",
+    "check_user_sign_in",
+    "check_visibility",
+    "explain_field_behavior",
+    "check_write_fields",
+];
+
 /** Every ACL and role-elevation tool: reading ACLs, and changing them into an application's update set. */
 const ACL_TOOLS = [
     "list_acls",
@@ -193,16 +205,7 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "list_skipped_updates",
             "decide_skipped_update",
             "list_customizations",
-            "check_access",
-            "list_field_access_rules",
-            "list_user_roles",
-            "list_role_holders",
-            "check_user_sign_in",
-            "check_visibility",
-            "explain_field_behavior",
-            "check_write_fields",
-            "change_role",
-            "unlock_user",
+            ...ACCESS_READ_TOOLS,
             "get_current_scope",
             "set_current_scope",
             "list_scoped_apps",
@@ -239,6 +242,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "submit_catalog_request",
             "list_attachments",
             "get_attachment_info",
+            "check_user_sign_in",
+            "list_user_roles",
             // Pending NEX-39.
             "create_incident",
             "update_incident",
@@ -281,6 +286,10 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "list_transactions",
             "kill_transaction",
             ...ACL_TOOLS,
+            ...ACCESS_READ_TOOLS,
+            // Who may see and do what is an administrator's decision, so only this package has it.
+            "change_role",
+            "unlock_user",
             // Pending NEX-38.
             "find_user",
             "list_users",
@@ -328,16 +337,6 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "list_skipped_updates",
             "decide_skipped_update",
             "list_customizations",
-            "check_access",
-            "list_field_access_rules",
-            "list_user_roles",
-            "list_role_holders",
-            "check_user_sign_in",
-            "check_visibility",
-            "explain_field_behavior",
-            "check_write_fields",
-            "change_role",
-            "unlock_user",
             "execute_flow",
             "get_flow_context_status",
             "get_flow_outputs",

@@ -101,7 +101,7 @@ export function registerListFieldAccessRulesTool(server: McpServer): void {
           const shown = o.rules.filter((rule) => all || rule.use === "used" || rule.use === "unclear");
           return [`${o.operation}:${shown.length < o.rules.length ? ` (${o.rules.length - shown.length} not used, left out)` : ""}${o.hidden ? ` (${o.hidden} more that you may not read)` : ""}`, ...shown.map(ruleLine)];
         });
-        return text([`${r.table}.${r.field} (${clean(r.type)}, defined on ${r.definedOn})`, ...r.notes, dataBlock(lines.map(clean).join("\n"), "Rules", "one operation")]);
+        return text([`${r.table}.${r.field} (${clean(r.type)}, defined on ${clean(r.definedOn)})`, ...r.notes.map(clean), dataBlock(lines.map(clean).join("\n"), "Rules", "one operation")]);
       } catch (error) {
         return failure([refused("list_field_access_rules", error)]);
       }
@@ -251,9 +251,9 @@ export function registerExplainFieldBehaviorTool(server: McpServer): void {
       try {
         const r = await withConnectionRetry(instance, (sn) => new FieldBehavior(sn).explain(table, record, field));
         return text([
-          `${r.table}.${r.field} (${clean(r.type)}, defined on ${r.definedOn})`,
+          `${r.table}.${r.field} (${clean(r.type)}, defined on ${clean(r.definedOn)})`,
           `mandatory: ${r.mandatory.onForm} on the form, ${r.mandatory.onServer} for API calls; read-only: ${r.readOnly.onForm} on the form, ${r.readOnly.onServer} for API calls; hidden on the form: ${r.hidden.onForm}`,
-          ...r.notes,
+          ...r.notes.map(clean),
           dataBlock([...r.effects.map(effectLine), ...r.clientScripts.map((s) => `client script, not run: ${s.type} "${s.name}" on ${s.table} (${s.sysId})`)].map(clean).join("\n"), "In the order they take effect", "get_behavior_details"),
         ]);
       } catch (error) {
@@ -363,12 +363,13 @@ export function registerUnlockUserTool(server: McpServer): void {
       inputSchema: { instance: instanceParam, user: userParam, confirm: confirmParam("unlock the user") },
     },
     async ({ instance, user, confirm }) => {
+      const started = Date.now();
       try {
         const out = await withConnectionRetry(
           instance,
           async (sn) => {
             const state = await new RoleInspector(sn).signInState(user), locked = state.findings.some((f) => f.fact === "locked_out"), token = tokenOf(sn, ["unlock", state.user.sysId, locked]);
-            const done = confirm === token && locked && (await new RoleGrants(sn).unlockUser(state.user.sysId)).unlocked;
+            const done = confirm === token && locked && (await within(changeTime(started, 45_000), new RoleGrants(sn).unlockUser(state.user.sysId))).unlocked;
             return { host: hostOf(sn), state, locked, token, done };
           },
           NO_RETRY
