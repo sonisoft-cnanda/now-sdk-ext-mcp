@@ -3593,7 +3593,7 @@ No changes were made. Set confirm=true to execute the update.
 | `explain_field_behavior` | Why a `field` is mandatory, read-only or hidden on a `record`. | read |
 | `check_write_fields` | Whether all `fields` exist on a `table`; a write drops unknown ones without an error. | read |
 | `change_role` | `grant` or `revoke` a `role` for `users`, `groups` or `in_roles`. Returns a plan without `confirm`. | write, `user_admin` or admin role |
-| `unlock_user` | Unlock a `user`. Returns the state of the account without `confirm`. | write |
+| `unlock_user` | Unlock a `user`. Returns the state of the account without `confirm`. | write, `user_admin` or admin role |
 
 The read as the user happens on a separate session that can only read and is ended at once. No tool lets the model act as another user. When the policy does not allow `write`, `check_access` leaves that read out and says so.
 

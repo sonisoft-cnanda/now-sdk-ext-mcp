@@ -335,7 +335,7 @@ export function registerChangeRoleTool(server: McpServer): void {
         );
         if (out.result) {
           const { changed, failed } = out.result;
-          const lines = [`${action === "grant" ? "Granted to" : "Revoked from"} ${changed.length} ${kind}(s) on ${clean(out.host)}; read back.`, ...failed.map((f) => `FAILED for ${clean(f.name)} (${f.sysId}): ${cleanMessage(f.reason)}`)];
+          const lines = [`${action === "grant" ? "Granted to" : "Revoked from"} ${changed.length} ${kind}(s) on ${clean(out.host)}; read back.`, ...(failed.length ? [`Done, do not repeat: ${changed.map((c) => clean(c.name)).join(", ") || "none"}.`] : []), ...failed.map((f) => `FAILED for ${clean(f.name)} (${f.sysId}): ${cleanMessage(f.reason)}`)];
           return failed.length ? failure(lines) : text(lines);
         }
         const open = out.plan.changes.length > 0;
@@ -369,13 +369,14 @@ export function registerUnlockUserTool(server: McpServer): void {
           instance,
           async (sn) => {
             const state = await new RoleInspector(sn).signInState(user), locked = state.findings.some((f) => f.fact === "locked_out"), token = tokenOf(sn, ["unlock", state.user.sysId, locked]);
-            const done = confirm === token && locked && (await within(changeTime(started, 45_000), new RoleGrants(sn).unlockUser(state.user.sysId))).unlocked;
-            return { host: hostOf(sn), state, locked, token, done };
+            const result = confirm === token && locked ? await within(changeTime(started, 45_000), new RoleGrants(sn).unlockUser(state.user.sysId)) : undefined;
+            return { host: hostOf(sn), state, locked, token, result };
           },
           NO_RETRY
         );
         const who = `${clean(out.state.user.userName)} (${out.state.user.sysId}) on ${clean(out.host)}`;
-        if (out.done) return text([`${who} is unlocked; read back.`]);
+        // Core reads it back, and throws when the user is still locked out. Not unlocked means that someone else was faster.
+        if (out.result) return text([out.result.unlocked ? `${who} is unlocked; read back.` : `${who} was unlocked by someone else in the meantime. Nothing was changed.`]);
         if (!out.locked) return text([`${who} is not locked out. Nothing was changed.`]);
         const lines = [`${who} is locked out.`, ...out.state.findings.map((f) => `${f.effect}: ${clean(f.text)}`), `${confirm ? mismatch : "Nothing was changed. "}To unlock, pass confirm: "${out.token}".`];
         return confirm ? failure(lines) : text(lines);
