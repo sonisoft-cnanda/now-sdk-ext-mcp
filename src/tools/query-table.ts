@@ -240,7 +240,7 @@ export function registerQueryTableTool(server: McpServer): void {
         lines.push(page.more
           ? `More: ${rest}. Call query_table again with the same arguments and ${next}. To read them all into a file instead, call export_records.`
           : `More: none. ${start > 0 || after_sys_id ? "This is the last page." : "Every matching record is in this result."}`);
-        for (const line of notChecked) lines.push(`Not checked: ${line}`);
+        for (const line of new Set(notChecked)) lines.push(`Not checked: ${line}`);
 
         if (records.length === 0) {
           lines.push("");

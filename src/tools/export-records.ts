@@ -127,7 +127,7 @@ export function registerExportRecordsTool(server: McpServer): void {
         ];
         if (unreturned) lines.push(`${unreturned} counted by the instance were not returned: records this user may not read.`);
         if (result.repeated) lines.push(`${result.repeated} record(s) were read twice while the pages were read (the table changed meanwhile) and written once.`);
-        for (const line of notChecked) lines.push(`Not checked: ${line}`);
+        for (const line of new Set(notChecked)) lines.push(`Not checked: ${line}`);
         if (result.preview.length) {
           lines.push(`First ${result.preview.length}:`);
           for (const record of result.preview) lines.push(JSON.stringify(record));
