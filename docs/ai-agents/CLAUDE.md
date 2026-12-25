@@ -117,6 +117,14 @@ All tools at a glance:
 | **Upgrades** | |
 | `list_skipped_updates` / `decide_skipped_update` | Customized files that upgrades skipped / keep or revert one |
 | `list_customizations` | Every customized file of an instance |
+| **Access** | |
+| `check_access` | What a user may do with a record or field, which rules stop them, and a real read as the user |
+| `list_field_access_rules` | Every rule that could guard a field, and which ones are used |
+| `list_user_roles` / `list_role_holders` | How a user comes by each role / who has a role |
+| `check_user_sign_in` / `unlock_user` | What blocks a sign-in / unlock |
+| `check_visibility` | Whether a user sees a catalog item, article or knowledge base |
+| `explain_field_behavior` / `check_write_fields` | Why a field is mandatory, read-only or hidden / names a write would drop |
+| `change_role` | Grant or revoke a role for users, groups or other roles |
 | `inspect_update_set` | Inspect update set contents grouped by type |
 | `clone_update_set` | Clone an update set (lossy: drops application, action, table; not for promotion) |
 | `move_update_set_records` | Move records between update sets (unverified; prefer `move_update_set_capture`) |

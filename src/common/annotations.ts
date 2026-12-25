@@ -59,6 +59,9 @@ export interface ToolAnnotations {
 /** Cannot modify anything. */
 const READ: ToolAnnotations = { verbs: [], target: "instance", readOnlyHint: true, openWorldHint: true };
 
+/** Changes nothing, but asks through a fixed script of this server's own, which needs `execute`. */
+const READ_BY_SCRIPT: ToolAnnotations = { ...READ, verbs: ["execute"] };
+
 /** Adds something new; nothing pre-existing is lost. Repeating accumulates. */
 const CREATE: ToolAnnotations = { verbs: ["write"], target: "instance", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 
@@ -209,6 +212,19 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     list_customizations: READ,
     // retain writes the finding only; core asks for execute as well when it reverts.
     decide_skipped_update: OVERWRITE_ONCE,
+
+    // ---- access
+    check_access: READ_BY_SCRIPT,
+    list_field_access_rules: READ,
+    list_user_roles: READ,
+    list_role_holders: READ,
+    check_user_sign_in: READ,
+    check_visibility: READ_BY_SCRIPT,
+    explain_field_behavior: READ,
+    check_write_fields: READ,
+    // Decides what people may see and do: a host must not auto-approve it.
+    change_role: OVERWRITE,
+    unlock_user: OVERWRITE,
 
     // ---- flows: running one executes whatever the flow author wrote.
     execute_flow: ARBITRARY,

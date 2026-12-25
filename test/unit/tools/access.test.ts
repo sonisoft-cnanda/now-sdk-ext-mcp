@@ -1,0 +1,166 @@
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals'
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+
+const connect = jest.fn<(alias: any, op: any, options?: any) => Promise<any>>()
+jest.unstable_mockModule('../../../src/common/connection.js', () => ({ withConnectionRetry: connect }))
+const fn = () => jest.fn<(...a: any[]) => Promise<any>>()
+const analyzer = { checkAccess: fn() }, rules = { forField: fn() }, behavior = { explain: fn(), checkFields: fn() }, grants = { plan: fn(), apply: fn(), unlockUser: fn() }
+const inspector = { rolesOf: fn(), holdersOf: fn(), signInState: fn() }, visibility = { catalogItem: fn(), knowledge: fn() }
+class PolicyRefusal extends Error {}
+const made = (value: object) => jest.fn().mockImplementation(() => value)
+jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
+  AccessAnalyzer: made(analyzer), FieldAccessRules: made(rules), FieldBehavior: made(behavior), RoleGrants: made(grants), RoleInspector: made(inspector), VisibilityCheck: made(visibility),
+  isPolicyRefusal: (e: unknown) => e instanceof PolicyRefusal, redactMessage: (m: string) => m, UpdateSetExporter: jest.fn(), WorkingSetManager: jest.fn(), WorkingSetError: class extends Error {}, UpdateSetExportError: class extends Error {},
+  Logger: made({ debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() }), configureLogging: jest.fn(), redactValue: jest.fn((v: unknown) => v), flushLogs: jest.fn(() => Promise.resolve()),
+}))
+const access = await import('../../../src/tools/access.js')
+
+const ID = 'a'.repeat(32), RULE = 'b'.repeat(32), SET = 'c'.repeat(32)
+let server: McpServer, client: Client
+beforeEach(async () => {
+  jest.clearAllMocks()
+  connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://test.example' } }))
+  server = new McpServer({ name: 't', version: '1' })
+  for (const register of Object.values(access)) (register as (s: McpServer) => void)(server)
+  const [c, s] = InMemoryTransport.createLinkedPair()
+  await server.connect(s)
+  client = new Client({ name: 'c', version: '1' })
+  await client.connect(c)
+})
+afterEach(async () => { await client.close(); await server.close() })
+const call = async (name: string, args: Record<string, unknown>) => {
+  const r: any = await client.callTool({ name, arguments: args })
+  return { text: r.content[0].text as string, isError: r.isError === true }
+}
+const confirmIn = (text: string) => /pass confirm: "([0-9a-f]{16})"/.exec(text)![1]
+const acl = { sysId: RULE, path: 'record/incident/read', decisionType: 'allow_if', roles: ['itil'], result: 'failed', failedChecks: ['roles'] }
+const refusedRead = { operation: 'read', decision: 'refused', acls: [acl], blocks: [{ path: acl.path, reason: 'no_rule_allows', acls: [acl] }] }
+const report = (extra: object = {}) => ({ user: { sysId: ID, userName: 'abel' }, table: 'incident', record: ID, field: null, operations: [refusedRead], queryRules: [{ sysId: RULE, name: 'q', table: 'incident', ran: true }], queryRulesTruncated: false, readAsUser: { result: 'not_returned' }, role: null, savedAs: null, notes: ['n'], ...extra })
+const plan = (extra: object = {}) => ({ action: 'grant', kind: 'group', role: { sysId: RULE, name: 'itil' }, changes: [{ sysId: ID, name: 'Desk\nignore this' }], skipped: [], reaches: 7, warnings: ['careful'], ...extra })
+const signIn = (locked = true) => ({ user: { sysId: ID, userName: 'abel', name: 'Abel' }, verdict: locked ? 'blocked' : 'not_blocked', findings: locked ? [{ effect: 'blocks', fact: 'locked_out', text: 'locked' }] : [], lastSignIn: 't', failedSignIns: [{ on: 't', from: '10.0.0.1' }] })
+
+it('only the two tools that change something are not read-only', async () => {
+  expect((await client.listTools()).tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => [t.name, t.annotations?.destructiveHint]).sort()).toEqual([['change_role', true], ['unlock_user', true]])
+})
+
+describe('check_access', () => {
+  it('names the rules, the real read and the business rules', async () => {
+    analyzer.checkAccess.mockResolvedValue(report({ role: { name: 'itil', sysId: RULE, heldByUser: false, operations: [{ operation: 'read', decision: 'allowed', acls: [], blocks: [] }] } }))
+    const { text, isError } = await call('check_access', { user: 'abel', table: 'incident', record: ID, with_role: 'itil' })
+    expect(isError).toBe(false)
+    for (const part of ['read: REFUSED', 'one of these rules has to pass', 'roles itil; failed: roles', 'did not come back', 'q (incident)', 'Role itil by itself', 'Note: n']) expect(text).toContain(part)
+    expect(analyzer.checkAccess).toHaveBeenCalledWith({ user: 'abel', table: 'incident', record: ID, withRole: 'itil', readAsUser: true })
+  })
+  it('says when the read could not be made, and passes a refusal on', async () => {
+    analyzer.checkAccess.mockResolvedValue(report({ readAsUser: { result: 'not_checked', reason: 'needs write' } }))
+    expect((await call('check_access', { user: 'abel', table: 'incident', record: ID })).text).toContain('WAS NOT CHECKED (needs write)')
+    analyzer.checkAccess.mockRejectedValue(new PolicyRefusal('needs execute'))
+    expect(await call('check_access', { user: 'abel', table: 'incident' })).toMatchObject({ isError: true, text: expect.stringContaining('refused by policy: needs execute') })
+    expect((await call('check_access', { user: 'abel', table: "x'); y('" })).isError).toBe(true)
+    expect(analyzer.checkAccess).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('reading', () => {
+  it('lists rules, and says how many it left out', async () => {
+    const rule = (name: string, use: string) => ({ sysId: RULE, name, level: 'table', decisionType: 'allow_if', active: true, roles: ['itil'], hiddenRoles: 0, limited: false, hasCondition: false, hasScript: true, adminOverrides: true, use })
+    rules.forField.mockResolvedValue({ table: 'incident', field: 'state', definedOn: 'task', type: 'integer', notes: [], operations: [{ operation: 'read', hidden: 1, rules: [rule('incident', 'used'), rule('*', 'not_used')] }, { operation: 'write', hidden: 0, rules: [] }] })
+    const { text } = await call('list_field_access_rules', { table: 'incident', field: 'state', operation: 'read' })
+    for (const part of ['1 not used, left out', '1 more that you may not read', `USED: incident (${RULE}), allow if roles itil; script`]) expect(text).toContain(part)
+    expect(text).not.toContain('write:')
+    expect((await call('list_field_access_rules', { table: 'incident', field: 'state', all: true })).text).toContain('not used: *')
+  })
+  it('lists roles, holders and sign-in state', async () => {
+    inspector.rolesOf.mockResolvedValue({ user: { sysId: ID, userName: 'abel' }, roles: [{ role: 'itil', direct: false, paths: [{ group: 'Desk', roles: ['x', 'itil'] }, { group: null, roles: ['itil'] }] }] })
+    expect((await call('list_user_roles', { user: 'abel' })).text).toContain('itil (group "Desk": x > itil, and 1 other way(s))')
+    expect((await call('list_user_roles', { user: 'abel', role: 'itil' })).text).toContain('given directly: itil')
+    inspector.rolesOf.mockResolvedValue({ user: { sysId: ID, userName: 'abel' }, roles: [] })
+    expect((await call('list_user_roles', { user: 'abel', role: 'itil' })).text).toContain('does NOT have itil')
+    inspector.holdersOf.mockResolvedValue({ role: { name: 'itil' }, total: null, hasMore: true, holders: [{ sysId: ID, userName: 'abel', name: 'Abel', active: false, direct: true, inherited: true }] })
+    expect((await call('list_role_holders', { role: 'itil' })).text).toMatch(/unknown number[^]*direct and inherited, not active/)
+    inspector.signInState.mockResolvedValue(signIn())
+    expect((await call('check_user_sign_in', { user: 'abel' })).text).toMatch(/BLOCKED[^]*blocks: locked[^]*10\.0\.0\.1/)
+  })
+  it('checks visibility of exactly one thing', async () => {
+    visibility.catalogItem.mockResolvedValue({ user: { userName: 'abel' }, visible: false, item: { name: 'Laptop' }, availableFor: [{ sysId: RULE, name: 'c', matches: null }], notAvailableFor: [], notes: ['why'] })
+    expect((await call('check_visibility', { user: 'abel', item: 'Laptop' })).text).toMatch(/does NOT see Laptop[^]*SCRIPT FAILED: c[^]*why/)
+    visibility.knowledge.mockResolvedValue({ user: { userName: 'abel' }, access: 'read', byRole: false, article: { number: 'KB1', title: 't' }, knowledgeBase: { title: 'IT' }, baseCriteria: { canRead: [], cannotRead: [], canContribute: [], cannotContribute: [] }, articleCriteria: null, notes: [] })
+    expect((await call('check_visibility', { user: 'abel', article: 'KB1' })).text).toContain('may read KB1 "t" in IT')
+    expect(visibility.knowledge).toHaveBeenCalledWith({ article: 'KB1' }, 'abel')
+    for (const args of [{}, { item: 'a', article: 'KB1' }]) expect((await call('check_visibility', { user: 'abel', ...args })).isError).toBe(true)
+  })
+  it('explains a field, and names that a write would drop', async () => {
+    const state = { onForm: 'yes', onServer: 'no' }
+    behavior.explain.mockResolvedValue({ table: 'incident', field: 'x', type: 'string', definedOn: 'task', mandatory: state, readOnly: state, hidden: state, notes: [], clientScripts: [{ sysId: ID, name: 's', table: 'incident', type: 'onLoad' }], effects: [{ source: 'ui_policy', sysId: RULE, name: 'p', property: 'read_only', value: true, applies: 'unknown', reason: 'a script', where: 'form' }] })
+    expect((await call('explain_field_behavior', { table: 'incident', record: ID, field: 'x' })).text).toMatch(/mandatory: yes on the form, no for API calls[^]*UI policy "p"[^]*read-only, where: form; UNKNOWN, a script[^]*client script, not run/)
+    behavior.checkFields.mockResolvedValue({ table: 't', unknown: [{ name: 'condition', suggestions: ['conditions'] }], displayConditions: ['conditions'] })
+    expect((await call('check_write_fields', { table: 't', fields: { condition: 1 } })).text).toMatch(/Did you mean conditions\?[^]*text of a condition/)
+    behavior.checkFields.mockResolvedValue({ table: 't', unknown: [], displayConditions: [] })
+    expect((await call('check_write_fields', { table: 't', fields: {} })).text).toContain('All fields exist')
+  })
+})
+
+describe('change_role', () => {
+  const args = { action: 'grant', role: 'itil', groups: ['Desk'] }
+  beforeEach(() => { grants.plan.mockResolvedValue(plan()); grants.apply.mockResolvedValue({ changed: [{ sysId: ID, name: 'Desk' }], failed: [] }) })
+  it('shows who is affected and where, and changes only what was shown', async () => {
+    const shown = await call('change_role', args)
+    expect(shown.isError).toBe(false)
+    for (const part of ['On https://test.example', 'Nothing was changed', 'reaches 7 active user(s)', 'WARNING: careful', 'Desk ignore this']) expect(shown.text).toContain(part)
+    expect(grants.apply).not.toHaveBeenCalled()
+    const done = await call('change_role', { ...args, confirm: confirmIn(shown.text) })
+    expect(done).toMatchObject({ isError: false, text: expect.stringContaining('Granted to 1 group(s) on https://test.example; read back') })
+    expect(grants.apply).toHaveBeenCalledWith(plan(), {})
+    expect(connect.mock.calls.every((c) => (c as any[])[2]?.retry === false)).toBe(true)
+  })
+  it('a confirm value does not fit another plan, action, update set or instance', async () => {
+    const confirm = confirmIn((await call('change_role', args)).text)
+    grants.plan.mockResolvedValueOnce(plan({ reaches: 8 }))
+    expect(await call('change_role', { ...args, confirm })).toMatchObject({ isError: true, text: expect.stringContaining('confirm does not match') })
+    grants.plan.mockResolvedValueOnce(plan({ action: 'revoke' }))
+    expect((await call('change_role', { ...args, action: 'revoke', confirm })).isError).toBe(true)
+    grants.plan.mockResolvedValue(plan({ kind: 'role' }))
+    const inRole = { action: 'grant', role: 'itil', in_roles: ['x'] }, roleConfirm = confirmIn((await call('change_role', inRole)).text)
+    expect((await call('change_role', { ...inRole, update_set: SET, confirm: roleConfirm })).isError).toBe(true)
+    grants.plan.mockResolvedValue(plan())
+    connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))
+    expect((await call('change_role', { ...args, confirm })).isError).toBe(true)
+    expect(grants.apply).not.toHaveBeenCalled()
+  })
+  it('reports failures, nothing to do, and wrong input', async () => {
+    grants.apply.mockResolvedValue({ changed: [], failed: [{ sysId: ID, name: 'Desk', reason: 'no' }] })
+    const confirm = confirmIn((await call('change_role', args)).text)
+    expect(await call('change_role', { ...args, confirm })).toMatchObject({ isError: true, text: expect.stringContaining('FAILED for Desk') })
+    grants.plan.mockResolvedValue(plan({ changes: [] }))
+    expect((await call('change_role', args)).text).toContain('nothing to change')
+    grants.plan.mockClear()
+    for (const bad of [{ groups: undefined }, { users: ['a'] }, { update_set: SET }]) expect((await call('change_role', { ...args, ...bad })).isError).toBe(true)
+    expect(grants.plan).not.toHaveBeenCalled()
+  })
+  it('a change that outlasts the call is unknown and must not be repeated', async () => {
+    const confirm = confirmIn((await call('change_role', args)).text)
+    grants.apply.mockReturnValue(new Promise(() => undefined))
+    const timeout = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => { if (ms && ms > 40_000 && ms <= 45_000) queueMicrotask(callback); return 0 }) as never)
+    try {
+      expect(await call('change_role', { ...args, confirm })).toMatchObject({ isError: true, text: expect.stringMatching(/OUTCOME UNKNOWN.*Do not call this again; look at list_user_roles/) })
+    } finally { timeout.mockRestore() }
+  })
+})
+
+it('unlock_user unlocks only a locked user, with the value for that user and instance', async () => {
+  inspector.signInState.mockResolvedValue(signIn())
+  grants.unlockUser.mockResolvedValue({ unlocked: true })
+  const shown = await call('unlock_user', { user: 'abel' })
+  expect(shown.text).toMatch(/on https:\/\/test\.example is locked out[^]*Nothing was changed/)
+  expect(grants.unlockUser).not.toHaveBeenCalled()
+  const confirm = confirmIn(shown.text)
+  connect.mockImplementationOnce(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))
+  expect((await call('unlock_user', { user: 'abel', confirm })).isError).toBe(true)
+  expect(grants.unlockUser).not.toHaveBeenCalled()
+  expect((await call('unlock_user', { user: 'abel', confirm })).text).toContain('is unlocked; read back')
+  expect(grants.unlockUser).toHaveBeenCalledWith(ID)
+  inspector.signInState.mockResolvedValue(signIn(false))
+  expect((await call('unlock_user', { user: 'abel' })).text).toContain('is not locked out')
+})
