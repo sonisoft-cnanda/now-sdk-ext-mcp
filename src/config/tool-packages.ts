@@ -242,8 +242,6 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "submit_catalog_request",
             "list_attachments",
             "get_attachment_info",
-            "check_user_sign_in",
-            "list_user_roles",
             // Pending NEX-39.
             "create_incident",
             "update_incident",
