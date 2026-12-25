@@ -1,9 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FixScriptRunner, ScriptRollbackManager, isPolicyRefusal, type FixScriptPlan, type ScriptRollbackPlan, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
+import { FixScriptRunner, ScriptRollbackManager, type FixScriptPlan, type ScriptRollbackPlan, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
+import { clean, dataBlock, text } from "../common/tool-text.js";
 import { scriptOutcome, scriptStopResult, timeoutParam } from "../common/script-run-text.js";
 import { changeFailure, changeTime, confirmParam, failure, hostOf, mismatch, refused, tokenOf } from "../common/plan-confirm.js";
 import { instanceParam } from "./working-set.js";
@@ -19,7 +19,6 @@ function planLines(plan: ScriptRollbackPlan): string[] {
     `Recorded operations: ${plan.total}: ${plan.operations.map((o) => `${clean(o.table)} ${o.count} ${clean(o.operation)}`).join(", ")}.`,
   ];
 }
-
 
 const scriptBlock = (plan: ScriptRollbackPlan): string => dataBlock(plan.script, "The script that ran", "read sys_script_execution_history");
 /** Names the run, what undoing it reverts, and the instance: a clone can hold the same run. */
