@@ -48,6 +48,15 @@ describe('tool annotation coverage', () => {
     expect(extra.sort()).toEqual(['get_auth_status', 'get_policy_status', 'list_tool_packages'])
   })
 
+  it('keeps analyzer execution separate from reading history and saving', () => {
+    expect(TOOL_ANNOTATIONS.run_access_analysis).toMatchObject({ readOnlyHint: true, verbs: ['execute'] })
+    expect(TOOL_ANNOTATIONS.check_access).toMatchObject({ readOnlyHint: false, idempotentHint: false, verbs: ['execute', 'write'] })
+    for (const name of ['list_access_analyses', 'get_access_analysis']) {
+      expect(TOOL_ANNOTATIONS[name]).toMatchObject({ readOnlyHint: true, verbs: [] })
+    }
+    expect(TOOL_ANNOTATIONS.save_access_analysis).toMatchObject({ readOnlyHint: false, idempotentHint: false, verbs: ['execute', 'write'] })
+  })
+
   it('gives every tool an explicit readOnlyHint', () => {
     // Omitting it is not neutral — it means "not read-only" by default, so a
     // genuinely safe tool would still be prompted for.

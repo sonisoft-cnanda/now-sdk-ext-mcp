@@ -176,6 +176,22 @@ import {
   registerListCustomizationsTool,
 } from "../tools/upgrade-review.js";
 import {
+  registerCheckAccessTool,
+  registerRunAccessAnalysisTool,
+  registerListAccessAnalysesTool,
+  registerGetAccessAnalysisTool,
+  registerSaveAccessAnalysisTool,
+  registerListFieldAccessRulesTool,
+  registerListUserRolesTool,
+  registerListRoleHoldersTool,
+  registerCheckUserSignInTool,
+  registerCheckVisibilityTool,
+  registerExplainFieldBehaviorTool,
+  registerCheckWriteFieldsTool,
+  registerChangeRoleTool,
+  registerUnlockUserTool,
+} from "../tools/access.js";
+import {
   registerPreviewScriptRollbackTool,
   registerRollbackScriptExecutionTool,
   registerRunFixScriptTool,
@@ -422,6 +438,21 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   list_skipped_updates: registerListSkippedUpdatesTool,
   decide_skipped_update: registerDecideSkippedUpdateTool,
   list_customizations: registerListCustomizationsTool,
+  // ---- access
+  check_access: registerCheckAccessTool,
+  run_access_analysis: registerRunAccessAnalysisTool,
+  list_access_analyses: registerListAccessAnalysesTool,
+  get_access_analysis: registerGetAccessAnalysisTool,
+  save_access_analysis: registerSaveAccessAnalysisTool,
+  list_field_access_rules: registerListFieldAccessRulesTool,
+  list_user_roles: registerListUserRolesTool,
+  list_role_holders: registerListRoleHoldersTool,
+  check_user_sign_in: registerCheckUserSignInTool,
+  check_visibility: registerCheckVisibilityTool,
+  explain_field_behavior: registerExplainFieldBehaviorTool,
+  check_write_fields: registerCheckWriteFieldsTool,
+  change_role: registerChangeRoleTool,
+  unlock_user: registerUnlockUserTool,
   // ---- find-atf-tests
   find_atf_tests: registerFindAtfTestsTool,
   // ---- flow

@@ -41,7 +41,7 @@ export const instanceParam = z
   );
 
 const SYS_ID = /^[0-9a-f]{32}$/;
-const sysId = (what: string) => z.string().regex(SYS_ID, "a 32-character sys_id").describe(what);
+export const sysId = (what: string) => z.string().regex(SYS_ID, "a 32-character sys_id").describe(what);
 
 // Values come from the instance: one line each, no control characters.
 const clean = (text: string | undefined): string => (text ?? "").replace(/\p{Cc}/gu, " ");
