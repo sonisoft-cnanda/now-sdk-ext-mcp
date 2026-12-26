@@ -1,4 +1,5 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it } from '@jest/globals';
+import { setSessionTools } from '../../../src/common/session-tools.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MAX_CHARS, serverInstructions } from '../../../src/common/instructions.js';
@@ -22,6 +23,21 @@ describe('server instructions', () => {
     expect(text).toContain('query_table');
   });
 
+  it('routes access questions to diagnostics without suggesting logged impersonation or unavailable writes', () => {
+    const developer = serverInstructions(resolveToolPackage('developer').tools);
+    const admin = serverInstructions(resolveToolPackage('admin').tools);
+    for (const text of [developer, admin]) {
+      expect(text).toContain('Access denied: run_access_analysis');
+      expect(text).toContain('check_visibility');
+      expect(text).toContain('check_user_sign_in');
+      expect(text).toContain('list_user_roles');
+      expect(text).not.toContain('check_access');
+    }
+    expect(developer).not.toMatch(/unlock_user|change_role/);
+    expect(admin).toContain('unlock_user');
+    expect(admin).toContain('change_role');
+  });
+
   it('every tool they can name exists', () => {
     const everything = named(serverInstructions(allToolNames()));
     expect(everything.length).toBeGreaterThan(35);
@@ -37,10 +53,12 @@ describe('server instructions', () => {
 const WITHHELD = new Set(['change_manager: list_record_versions points at revert_record_version']);
 
 describe('a role package has the tools its own tools point at', () => {
+  afterEach(() => setSessionTools(undefined));
   const all = allToolNames();
   // readonly is derived from the annotations: its descriptions say which tool makes the change, which it lacks by design.
   it.each(Object.keys(TOOL_PACKAGES).filter(name => name !== 'full' && name !== 'readonly'))('%s', async name => {
     const { tools } = resolveToolPackage(name);
+    setSessionTools(tools);
     const { client, server } = await createTestClientServer(sn => { for (const tool of tools) TOOL_REGISTRY[tool](sn); });
     const listed = (await client.listTools()).tools;
     const have = new Set([...listed.map(tool => tool.name), ...ALWAYS]);

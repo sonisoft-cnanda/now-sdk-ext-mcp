@@ -33,14 +33,6 @@ export interface ToolPackage {
     tools: string[];
 }
 
-/**
- * What a change needs before it is made: the names of tables and columns, and the application and update set it lands
- * in. Tools in every package point at these ("read the choices with explain_field"), so a package that can change
- * something has them: a follow-up that names a tool the session lacks is a dead end.
- */
-const LOOKUP_TOOLS = ["lookup_table", "lookup_columns", "explain_field", "lookup_app", "list_scoped_apps"];
-const WORKING_SET_TOOLS = ["get_current_update_set", "list_update_sets", "create_update_set", "set_current_update_set", "restore_update_set"];
-
 /** Workflow Studio's debugger: start, step, inspect and end a debug run. */
 const FLOW_DEBUG_TOOLS = [
     "debug_flow_start",
@@ -174,7 +166,6 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "revert_record_version",
             "get_record_history",
             "query_table",
-            "export_records",
             "query_syslog",
             "count_records",
             "aggregate_query",
@@ -239,11 +230,8 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "Working tickets: find and update tasks, read knowledge, raise catalog " +
             "requests. No scripting, no schema, no app lifecycle.",
         tools: [
-            // The close codes and states a ticket can take are read, not guessed.
-            "explain_field",
             "find_task",
             "query_table",
-            "export_records",
             "add_task_comment",
             "assign_task",
             "resolve_incident",
@@ -272,8 +260,11 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "scripting. Deliberately includes execute_script — an admin package " +
             "without it is not an admin package.",
         tools: [
-            ...LOOKUP_TOOLS,
-            ...WORKING_SET_TOOLS,
+            "lookup_table",
+            "lookup_columns",
+            "lookup_app",
+            "explain_field",
+            "get_current_update_set",
             "discover_table_schema",
             "discover_table_behavior",
             "get_behavior_details",
@@ -281,7 +272,6 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "describe_instance",
             "describe_table",
             "query_table",
-            "export_records",
             "query_syslog",
             "count_records",
             "find_task",
@@ -298,6 +288,7 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "list_plugins",
             "list_instance_tables",
             "check_instance_health",
+            "list_scoped_apps",
             "get_app_details",
             "list_company_apps",
             "search_store_apps",
@@ -334,24 +325,15 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "workflows (including authoring and publishing flows, running and testing them, " +
             "and sending flow messages, which need execute), and the app repo.",
         tools: [
-            "get_acl",
-            ...LOOKUP_TOOLS,
-            "list_record_versions",
-            "describe_table",
-            "discover_table_schema",
-            "discover_table_behavior",
-            "get_behavior_details",
+            "lookup_app",
             "list_company_apps",
-            "execute_subflow",
-            "execute_action",
-            "test_flow",
-            "copy_flow",
+            "list_scoped_apps",
+            "list_record_versions",
             "get_flow_execution_details",
             // The current application and update set, before anything is captured.
             "describe_instance",
             "find_task",
             "query_table",
-            "export_records",
             "approve_change",
             "add_task_comment",
             "get_current_update_set",
@@ -407,9 +389,6 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "inspect, diagnose and delete flows and custom actions, plus the schema and " +
             "logs needed to debug them.",
         tools: [
-            "get_acl",
-            ...LOOKUP_TOOLS,
-            ...WORKING_SET_TOOLS,
             "execute_flow",
             "execute_subflow",
             "execute_action",
@@ -426,18 +405,22 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             ...FLOW_DEBUG_TOOLS,
             ...FLOW_AUTHORING_TOOLS,
             ...FLOW_ACTION_DESIGN_TOOLS,
+            "lookup_columns",
+            "explain_field",
+            "get_current_update_set",
             // Porting a legacy workflow to Flow Designer starts from reading and planning it.
             ...WORKFLOW_READ_TOOLS,
             "query_table",
-            "export_records",
             "query_syslog",
             "describe_instance",
             "describe_table",
             "discover_table_schema",
             "discover_table_behavior",
             "get_behavior_details",
+            "lookup_table",
             "get_current_scope",
             "set_current_scope",
+            "list_scoped_apps",
         ],
     },
 };

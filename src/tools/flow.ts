@@ -133,9 +133,7 @@ export function registerExecuteFlowTool(server: McpServer): void {
         "IMPORTANT: Flows with approval or wait steps MUST use background mode — " +
         "foreground mode will fail if the flow enters a waiting state.\n\n" +
         "NOTE: This tool requires the flow to be published. If you are iterating and " +
-        "building a flow that may not be published yet, use test_flow instead — it " +
-        "tests the flow in its current draft state, exactly as the 'Test' button in " +
-        "Flow Designer does.",
+        "building an unpublished draft, use the Test button in Flow Designer.",
       inputSchema: executionInputSchema,
     },
     async ({ instance, scoped_name, inputs, mode, timeout, quick, scope }) => {
@@ -303,8 +301,7 @@ export function registerGetFlowContextStatusTool(server: McpServer): void {
       title: "Get Flow Context Status",
       description:
         "Query the current status of a flow execution by its context ID. " +
-        "Use this to poll background flow executions started with execute_flow, " +
-        "execute_subflow, or execute_action in background mode.\n\n" +
+        "Poll background executions of flows, subflows or actions.\n\n" +
         "Possible states: QUEUED, IN_PROGRESS, WAITING, COMPLETE, CANCELLED, ERROR.\n\n" +
         "Typical pattern: execute in background -> poll this tool every few seconds -> " +
         "once COMPLETE, call get_flow_outputs. If ERROR, call get_flow_error.",
@@ -313,8 +310,7 @@ export function registerGetFlowContextStatusTool(server: McpServer): void {
         context_id: z
           .string()
           .describe(
-            "The flow context sys_id returned from an execute_flow, " +
-              "execute_subflow, or execute_action call (the contextId field)."
+            "The contextId returned by a background flow, subflow or action."
           ),
       },
     },
@@ -1050,7 +1046,7 @@ export function registerGetFlowExecutionDetailsTool(server: McpServer): void {
       description:
         "Get rich execution details for a flow context: per-action timing, inputs, " +
         "outputs, and high-level metadata (state, runtime, who ran it, test vs production).\n\n" +
-        "This is the primary diagnostic tool after test_flow or execute_flow — use it to " +
+        "After running or testing a flow, use this to " +
         "understand what each action did, identify which step failed, inspect inputs and " +
         "outputs, and iterate on the flow definition.\n\n" +
         "Uses the ProcessFlow operations API (GET /api/now/processflow/operations/flow/context/{id}), " +
@@ -1058,14 +1054,13 @@ export function registerGetFlowExecutionDetailsTool(server: McpServer): void {
         "IMPORTANT: Requires flow operations logging to be enabled on the instance. If " +
         "the execution report is unavailable, the response will include a notice explaining why.\n\n" +
         "Typical workflow:\n" +
-        "  test_flow → get_flow_execution_details → diagnose → modify flow → test_flow again",
+        "  test → get_flow_execution_details → diagnose → modify flow → test again",
       inputSchema: {
         instance: z.string().optional().describe(INSTANCE_DESC),
         context_id: z
           .string()
           .describe(
-            "The flow context sys_id returned by test_flow, execute_flow, " +
-              "execute_subflow, or execute_action (the contextId field in the result)."
+            "The contextId returned by running or testing a flow, subflow or action."
           ),
         scope: z
           .string()
@@ -1159,8 +1154,7 @@ export function registerGetFlowLogsTool(server: McpServer): void {
         context_id: z
           .string()
           .describe(
-            "The flow context sys_id returned by test_flow, execute_flow, " +
-              "execute_subflow, or execute_action."
+            "The context sys_id returned by running or testing a flow, subflow or action."
           ),
         limit: z
           .number()

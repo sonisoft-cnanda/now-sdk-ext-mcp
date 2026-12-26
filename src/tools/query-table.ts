@@ -25,7 +25,7 @@ class UnknownFieldError extends Error {
     super(unknown.map(entry => `unknown field '${entry.field}' on ${entry.table}${entry.path !== entry.field ? `, in '${entry.path}'` : ""}` +
       `${entry.suggestion ? ` (did you mean ${entry.suggestion}?)` : ""}`).join("; ") +
       ". The Table API ignores a condition on a field the table does not have and returns unrelated records, so nothing was queried. " +
-      `${hasTool("lookup_columns") ? "lookup_columns lists the table's columns" : "explain_field describes one column"}; validate: false skips the check.`);
+      `${hasTool("lookup_columns") ? "lookup_columns lists the table's columns" : hasTool("explain_field") ? "explain_field describes one column" : "Verify the column name"}; validate: false skips the check.`);
     this.name = "UnknownFieldError";
   }
 }

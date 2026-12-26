@@ -66,7 +66,7 @@ const targetParams = {
     .string()
     .regex(/^[0-9a-f]{32}$/)
     .describe(
-      "sys_id of an In progress update set of that application (create one with create_update_set). Every write " +
+      "sys_id of an In progress update set of that application. Every write " +
         "is captured there and verified; the user's own current update set is left as it is."
     ),
   acknowledge_upgrade_skip: z
