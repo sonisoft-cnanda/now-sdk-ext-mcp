@@ -6,12 +6,14 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 const connect = jest.fn<(alias: any, op: any, options?: any) => Promise<any>>()
 jest.unstable_mockModule('../../../src/common/connection.js', () => ({ withConnectionRetry: connect }))
 const fn = () => jest.fn<(...a: any[]) => Promise<any>>()
-const analyzer = { checkAccess: fn() }, rules = { forField: fn() }, behavior = { explain: fn(), checkFields: fn() }, grants = { plan: fn(), apply: fn(), unlockUser: fn() }
+const analyzer = { checkAccess: fn(), listAnalyses: fn(), getAnalysis: fn() }, rules = { forField: fn() }, behavior = { explain: fn(), checkFields: fn() }, grants = { plan: fn(), apply: fn(), unlockUser: fn() }
 const inspector = { rolesOf: fn(), holdersOf: fn(), signInState: fn() }, visibility = { catalogItem: fn(), knowledge: fn() }
 class PolicyRefusal extends Error {}
 const made = (value: object) => jest.fn().mockImplementation(() => value)
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   AccessAnalyzer: made(analyzer), FieldAccessRules: made(rules), FieldBehavior: made(behavior), RoleGrants: made(grants), RoleInspector: made(inspector), VisibilityCheck: made(visibility),
+  isAccessAnalyzerError: (e: any) => e?.code === 'NEX_ACCESS_ANALYZER',
+  isSecretKey: (k: string) => k === 'password', REDACTED: '[redacted]',
   isPolicyRefusal: (e: unknown) => e instanceof PolicyRefusal, redactMessage: (m: string) => m, UpdateSetExporter: jest.fn(), WorkingSetManager: jest.fn(), WorkingSetError: class extends Error {}, UpdateSetExportError: class extends Error {},
   Logger: made({ debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() }), configureLogging: jest.fn(), redactValue: jest.fn((v: unknown) => v), flushLogs: jest.fn(() => Promise.resolve()),
 }))
@@ -32,7 +34,7 @@ beforeEach(async () => {
 afterEach(async () => { await client.close(); await server.close() })
 const call = async (name: string, args: Record<string, unknown>) => {
   const r: any = await client.callTool({ name, arguments: args })
-  return { text: r.content[0].text as string, isError: r.isError === true }
+  return { structuredContent: r.structuredContent, text: r.content[0].text as string, isError: r.isError === true }
 }
 const confirmIn = (text: string) => /pass confirm: "([0-9a-f]{16})"/.exec(text)![1]
 const acl = { sysId: RULE, path: 'record/incident/read', decisionType: 'allow_if', roles: ['itil'], result: 'failed', failedChecks: ['roles'] }
@@ -41,25 +43,90 @@ const report = (extra: object = {}) => ({ user: { sysId: ID, userName: 'abel' },
 const plan = (extra: object = {}) => ({ action: 'grant', kind: 'group', role: { sysId: RULE, name: 'itil' }, changes: [{ sysId: ID, name: 'Desk\nignore this' }], skipped: [], reaches: 7, warnings: ['careful'], ...extra })
 const signIn = (locked = true) => ({ user: { sysId: ID, userName: 'abel', name: 'Abel' }, verdict: locked ? 'blocked' : 'not_blocked', findings: locked ? [{ effect: 'blocks', fact: 'locked_out', text: 'locked' }] : [], lastSignIn: 't', failedSignIns: [{ on: 't', from: '10.0.0.1' }] })
 
-it('only the two tools that change something are not read-only', async () => {
-  expect((await client.listTools()).tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => [t.name, t.annotations?.destructiveHint]).sort()).toEqual([['change_role', true], ['unlock_user', true]])
+it('only the three tools that change something are not read-only', async () => {
+  expect((await client.listTools()).tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => [t.name, t.annotations?.destructiveHint]).sort()).toEqual([['change_role', true], ['save_access_analysis', false], ['unlock_user', true]])
 })
 
 describe('check_access', () => {
   it('names the rules, the real read and the business rules', async () => {
     analyzer.checkAccess.mockResolvedValue(report({ role: { name: 'itil', sysId: RULE, heldByUser: false, operations: [{ operation: 'read', decision: 'allowed', acls: [], blocks: [] }] } }))
-    const { text, isError } = await call('check_access', { user: 'abel', table: 'incident', record: ID, with_role: 'itil' })
+    const { text, isError } = await call('check_access', { user: 'abel', table: 'incident', record: ID, with_role: 'itil', read_as_user: true })
     expect(isError).toBe(false)
     for (const part of ['read: REFUSED', 'one of these rules has to pass', 'roles itil; failed: roles', 'did not come back', 'q (incident)', 'Role itil by itself', 'Note: n']) expect(text).toContain(part)
-    expect(analyzer.checkAccess).toHaveBeenCalledWith({ user: 'abel', table: 'incident', record: ID, withRole: 'itil', readAsUser: true })
+    expect(analyzer.checkAccess).toHaveBeenCalledWith({ user: 'abel', table: 'incident', record: ID, withRole: 'itil', readAsUser: true, save: false })
   })
   it('says when the read could not be made, and passes a refusal on', async () => {
     analyzer.checkAccess.mockResolvedValue(report({ readAsUser: { result: 'not_checked', reason: 'needs write' } }))
-    expect((await call('check_access', { user: 'abel', table: 'incident', record: ID })).text).toContain('WAS NOT CHECKED (needs write)')
+    expect((await call('check_access', { user: 'abel', table: 'incident', record: ID, read_as_user: true })).text).toContain('WAS NOT CHECKED (needs write)')
     analyzer.checkAccess.mockRejectedValue(new PolicyRefusal('needs execute'))
     expect(await call('check_access', { user: 'abel', table: 'incident' })).toMatchObject({ isError: true, text: expect.stringContaining('refused by policy: needs execute') })
     expect((await call('check_access', { user: 'abel', table: "x'); y('" })).isError).toBe(true)
     expect(analyzer.checkAccess).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Access Analyzer', () => {
+  const args = { user: 'abel', table: 'incident', record: ID, operations: ['read'] }
+  const analysis = { sysId: SET, subject: { kind: 'user', name: 'abel', sysId: ID }, table: 'incident', record: ID, field: 'state', operations: 'read', lastRun: 'today' }
+  beforeEach(() => {
+    analyzer.checkAccess.mockImplementation(async (o) => report({ savedAs: o.save ? SET : null, notes: ['password=hidden'] }))
+  })
+  it('returns structured verdicts and never implicitly reads as a user or saves', async () => {
+    for (const name of ['check_access', 'run_access_analysis']) {
+      const result = await call(name, { ...args, save: true })
+      expect(result.structuredContent).toMatchObject({ operations: [refusedRead], notes: ['password=[redacted]'] })
+      expect(result.text).toContain('read: REFUSED')
+      expect(result.text).not.toContain('Read as the user')
+      expect(analyzer.checkAccess).toHaveBeenLastCalledWith({ ...args, save: false, readAsUser: false })
+    }
+  })
+  it('rejects unsafe names and inconsistent requests before connecting', async () => {
+    for (const bad of [{ user: 'x^ORactive=true' }, { user: 'javascript:bad' }, { operations: ['read', 'read'] }, { operations: ['create'] }, { record: undefined, read_as_user: true }]) {
+      expect((await call('check_access', { ...args, ...bad })).isError).toBe(true)
+    }
+    expect(connect).not.toHaveBeenCalled()
+  })
+  it('names the App Manager and three manual checks only for analyzer_unavailable', async () => {
+    const unavailable = Object.assign(new Error('missing'), { code: 'NEX_ACCESS_ANALYZER', reason: 'analyzer_unavailable' })
+    analyzer.checkAccess.mockRejectedValueOnce(unavailable)
+    const r = await call('check_access', args)
+    expect(r.isError).toBe(true)
+    for (const part of ['https://test.example/now/app-manager/home/app/id/21d5e77677171110638cfe21fe5a993c/', 'list_user_roles(user: "abel")', 'name=incident^ORnameSTARTSWITHincident.^active=true', 'collection=incident^active=true']) expect(r.text).toContain(part)
+    analyzer.listAnalyses.mockRejectedValueOnce(unavailable)
+    expect((await call('list_access_analyses', {})).text).toContain('App Manager')
+    analyzer.getAnalysis.mockRejectedValueOnce(new PolicyRefusal('denied'))
+    expect((await call('get_access_analysis', { sys_id: SET })).text).toBe('Error (get_access_analysis): refused by policy: denied')
+  })
+  it('reads bounded history and individual operation results', async () => {
+    analyzer.listAnalyses.mockResolvedValue({ analyses: [analysis], hasMore: true })
+    expect((await call('list_access_analyses', { limit: 5 })).text).toMatch(/incident.state[^]*More analyses/)
+    expect(analyzer.listAnalyses).toHaveBeenCalledWith({ limit: 5 })
+    analyzer.getAnalysis.mockResolvedValue({ analysis, results: [{ operation: 'read', overall: 'Denied', acl: 'Failed', dataFiltration: 'Pass', accessHandler: 'Pass' }] })
+    expect((await call('get_access_analysis', { sys_id: SET })).text).toContain('read: Denied; ACL: Failed; data filtration: Pass; access handler: Pass')
+    expect(analyzer.getAnalysis).toHaveBeenCalledWith(SET)
+    expect((await call('list_access_analyses', { limit: 201 })).isError).toBe(true)
+    expect((await call('get_access_analysis', { sys_id: 'invalid' })).isError).toBe(true)
+  })
+  it('binds save to the origin, resolved account and exact request, without retries', async () => {
+    const confirm = confirmIn((await call('save_access_analysis', args)).text)
+    connect.mockImplementationOnce(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))
+    expect((await call('save_access_analysis', { ...args, confirm })).isError).toBe(true)
+    analyzer.checkAccess.mockResolvedValueOnce(report({ user: { sysId: RULE, userName: 'abel' } }))
+    expect((await call('save_access_analysis', { ...args, confirm })).isError).toBe(true)
+    for (const change of [{ field: 'state' }, { record: RULE }, { operations: ['write'] }]) {
+      expect((await call('save_access_analysis', { ...args, ...change, confirm })).isError).toBe(true)
+    }
+    expect(analyzer.checkAccess.mock.calls.every(([o]) => !o.save && !o.readAsUser)).toBe(true)
+    expect((await call('save_access_analysis', { ...args, confirm })).text).toContain(SET)
+    expect(analyzer.checkAccess).toHaveBeenLastCalledWith({ ...args, user: ID, save: true, readAsUser: false })
+    expect(connect.mock.calls.every(([, , options]) => options.retry === false)).toBe(true)
+  })
+  it('warns against repeating an uncertain write and preserves policy denials', async () => {
+    const confirm = confirmIn((await call('save_access_analysis', args)).text)
+    analyzer.checkAccess.mockResolvedValueOnce(report()).mockRejectedValueOnce(new Error('socket hang up'))
+    expect((await call('save_access_analysis', { ...args, confirm })).text).toMatch(/OUTCOME UNKNOWN.*list_access_analyses/)
+    analyzer.checkAccess.mockResolvedValueOnce(report()).mockRejectedValueOnce(new PolicyRefusal('denied'))
+    expect((await call('save_access_analysis', { ...args, confirm })).text).toBe('Error (save_access_analysis): refused by policy: denied')
   })
 })
 
@@ -122,7 +189,7 @@ describe('change_role', () => {
     grants.plan.mockResolvedValueOnce(plan({ action: 'revoke' }))
     expect((await call('change_role', { ...args, action: 'revoke', confirm })).isError).toBe(true)
     grants.plan.mockResolvedValue(plan({ kind: 'role' }))
-    const inRole = { action: 'grant', role: 'itil', in_roles: ['x'] }, roleConfirm = confirmIn((await call('change_role', inRole)).text)
+    const inRole = { action: 'grant', role: 'itil', in_roles: ['x'], update_set: RULE }, roleConfirm = confirmIn((await call('change_role', inRole)).text)
     expect((await call('change_role', { ...inRole, update_set: SET, confirm: roleConfirm })).isError).toBe(true)
     grants.plan.mockResolvedValue(plan())
     connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))

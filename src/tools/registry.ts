@@ -177,6 +177,10 @@ import {
 } from "../tools/upgrade-review.js";
 import {
   registerCheckAccessTool,
+  registerRunAccessAnalysisTool,
+  registerListAccessAnalysesTool,
+  registerGetAccessAnalysisTool,
+  registerSaveAccessAnalysisTool,
   registerListFieldAccessRulesTool,
   registerListUserRolesTool,
   registerListRoleHoldersTool,
@@ -436,6 +440,10 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   list_customizations: registerListCustomizationsTool,
   // ---- access
   check_access: registerCheckAccessTool,
+  run_access_analysis: registerRunAccessAnalysisTool,
+  list_access_analyses: registerListAccessAnalysesTool,
+  get_access_analysis: registerGetAccessAnalysisTool,
+  save_access_analysis: registerSaveAccessAnalysisTool,
   list_field_access_rules: registerListFieldAccessRulesTool,
   list_user_roles: registerListUserRolesTool,
   list_role_holders: registerListRoleHoldersTool,

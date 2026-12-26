@@ -181,10 +181,10 @@ describe('reportResolution', () => {
     expect(text).toMatch(/\d+ of \d+ tools registered/)
   })
 
-  it('only the admin package, besides full, changes roles or unlocks users', () => {
-    for (const tool of ['change_role', 'unlock_user']) {
+  it('only the admin package, besides full, allows access writes', () => {
+    for (const tool of ['change_role', 'unlock_user', 'save_access_analysis']) {
       expect(['developer', 'service_desk', 'admin', 'change_manager', 'flow_developer', 'readonly'].filter((name) => resolveToolPackage(name).tools.includes(tool))).toEqual(['admin'])
     }
-    for (const name of ['developer', 'admin', 'readonly']) expect(resolveToolPackage(name).tools).toContain('check_access')
+    for (const name of ['developer', 'admin', 'readonly']) expect(resolveToolPackage(name).tools).toEqual(expect.arrayContaining(['check_access', 'run_access_analysis', 'list_access_analyses', 'get_access_analysis']))
   })
 })

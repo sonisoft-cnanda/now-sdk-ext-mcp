@@ -216,6 +216,10 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     // ---- access
     // Its one read as the user also needs `write`, which core asks for; without it the rest of the answer stands.
     check_access: READ_BY_SCRIPT,
+    run_access_analysis: READ_BY_SCRIPT,
+    list_access_analyses: READ,
+    get_access_analysis: READ,
+    save_access_analysis: { ...CREATE, verbs: ["execute", "write"] },
     list_field_access_rules: READ,
     list_user_roles: READ,
     list_role_holders: READ,
