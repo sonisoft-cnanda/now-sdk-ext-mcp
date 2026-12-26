@@ -57,11 +57,12 @@ export async function within<T>(ms: number, change: Promise<T>): Promise<T> {
 export const mismatch = "Nothing was changed: confirm does not match, so what would change is not what was shown. Show the user this plan again. ";
 
 /** A failed change. One whose outcome is not known says so in words of its own, whatever the message was cut to. */
-export function changeFailure(tool: string, error: unknown, look: string) {
+export function changeFailure(tool: string, error: unknown, look: string, attemptedWrite = false) {
+  if (isPolicyRefusal(error)) return failure([refused(tool, error)]);
   const advice = `OUTCOME UNKNOWN: it may have been applied. Do not call this again; ${look}`;
   const stopped = scriptStopResult(error, ".");
   if (stopped) return failure([stopped.content[0].text, advice]);
-  const unknown = codeOf(error) === "NEX_ROLLBACK_OUTCOME_UNKNOWN" || (error as { reason?: unknown } | null)?.reason === "outcome_unknown";
+  const unknown = attemptedWrite || codeOf(error) === "NEX_ROLLBACK_OUTCOME_UNKNOWN" || (error as { reason?: unknown } | null)?.reason === "outcome_unknown";
   return failure([refused(tool, error), ...(unknown ? [advice] : [])]);
 }
 

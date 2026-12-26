@@ -109,6 +109,20 @@ const METADATA_TOOLS = [
     "set_list_layout",
 ];
 
+/** They explain what users may see and do, and change nothing. */
+const ACCESS_READ_TOOLS = [
+    "run_access_analysis",
+    "list_access_analyses",
+    "get_access_analysis",
+    "list_field_access_rules",
+    "list_user_roles",
+    "list_role_holders",
+    "check_user_sign_in",
+    "check_visibility",
+    "explain_field_behavior",
+    "check_write_fields",
+];
+
 /** Every ACL and role-elevation tool: reading ACLs, and changing them into an application's update set. */
 const ACL_TOOLS = [
     "list_acls",
@@ -193,6 +207,7 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "list_skipped_updates",
             "decide_skipped_update",
             "list_customizations",
+            ...ACCESS_READ_TOOLS,
             "get_current_scope",
             "set_current_scope",
             "list_scoped_apps",
@@ -271,6 +286,12 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "list_transactions",
             "kill_transaction",
             ...ACL_TOOLS,
+            ...ACCESS_READ_TOOLS,
+            // Who may see and do what is an administrator's decision, so only this package has it.
+            "check_access",
+            "save_access_analysis",
+            "change_role",
+            "unlock_user",
             // Pending NEX-38.
             "find_user",
             "list_users",
