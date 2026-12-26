@@ -63,21 +63,41 @@ describe('preview_script_rollback', () => {
 })
 
 describe('rollback_script_execution', () => {
-  it.each([[{ execution_id: RUN, confirm: FIX }], [{ execution_id: RUN }]])('refuses %j before connecting', async (args) => {
-    expect((await call('rollback_script_execution', args)).isError).toBe(true)
-    expect(connect).not.toHaveBeenCalled()
+  const shown = async () => call('rollback_script_execution', { execution_id: RUN })
+  const confirmIn = (text: string) => /pass confirm: "([0-9a-f]{16})"/.exec(text)![1]
+  it('without confirm says what would be reverted and where, and changes nothing', async () => {
+    const r = await shown()
+    expect(r.isError).toBe(false)
+    for (const part of ['On https://test.example', 'incident 2 update', 'Nothing was changed', 'gr.update();']) expect(r.text).toContain(part)
+    expect(manager.runRollback).not.toHaveBeenCalled()
   })
-  it('previews, rolls back that plan once, and never retries', async () => {
-    const r = await call('rollback_script_execution', { execution_id: RUN, confirm: RUN })
+  it('rolls back the plan that was shown, once, and never retries', async () => {
+    const r = await call('rollback_script_execution', { execution_id: RUN, confirm: confirmIn((await shown()).text) })
     expect(r).toMatchObject({ isError: false, text: expect.stringContaining('read back as rolled_back') })
-    expect(manager.runRollback).toHaveBeenCalledWith(plan, { timeoutMs: 45_000 })
-    expect((connect.mock.calls[0] as any[])[2]).toEqual({ retry: false })
+    expect(manager.runRollback).toHaveBeenCalledTimes(1)
+    const [planned, { timeoutMs }] = manager.runRollback.mock.calls[0]
+    expect(planned).toBe(plan)
+    expect(timeoutMs).toBeGreaterThan(40_000)
+    expect(timeoutMs).toBeLessThanOrEqual(45_000)
+    expect(connect.mock.calls.every((c) => (c as any[])[2]?.retry === false)).toBe(true)
+  })
+  it('a confirm value for another plan or a clone changes nothing, nor does the execution id', async () => {
+    const confirm = confirmIn((await shown()).text)
+    manager.previewRollback.mockResolvedValueOnce({ ...plan, total: 3, operations: [{ table: 'incident', operation: 'update', count: 3 }] })
+    expect(await call('rollback_script_execution', { execution_id: RUN, confirm })).toMatchObject({ isError: true, text: expect.stringContaining('confirm does not match') })
+    connect.mockImplementation(async (_a, op) => op({ credential: { instanceUrl: 'https://prod.example' } }))
+    expect((await call('rollback_script_execution', { execution_id: RUN, confirm })).isError).toBe(true)
+    expect((await call('rollback_script_execution', { execution_id: RUN, confirm: RUN })).isError).toBe(true)
+    expect(manager.runRollback).not.toHaveBeenCalled()
   })
   it('passes on an unknown outcome and a policy refusal', async () => {
+    const confirm = confirmIn((await shown()).text)
     manager.runRollback.mockRejectedValue(Object.assign(new Error('Lost. '.repeat(200)), { code: 'NEX_ROLLBACK_OUTCOME_UNKNOWN' }))
-    expect(await call('rollback_script_execution', { execution_id: RUN, confirm: RUN })).toMatchObject({ isError: true, text: expect.stringContaining('OUTCOME UNKNOWN') })
+    expect(await call('rollback_script_execution', { execution_id: RUN, confirm })).toMatchObject({ isError: true, text: expect.stringMatching(/OUTCOME UNKNOWN.*Do not call this again; read the record named above/) })
     manager.runRollback.mockRejectedValue(new PolicyRefusal('needs write'))
-    expect((await call('rollback_script_execution', { execution_id: RUN, confirm: RUN })).text).toContain('refused by policy: needs write')
+    const refusal = await call('rollback_script_execution', { execution_id: RUN, confirm })
+    expect(refusal.text).toContain('refused by policy: needs write')
+    expect(refusal.text).not.toContain('OUTCOME UNKNOWN')
   })
 })
 

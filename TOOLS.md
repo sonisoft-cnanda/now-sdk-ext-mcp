@@ -112,7 +112,7 @@ The result is the script's output as plain lines, then its execution id. A scrip
 | Tool | Does | Needs |
 |------|------|-------|
 | `preview_script_rollback` | What undoing a recorded run (`execution_id`) would revert, by table and operation, and the script. | read |
-| `rollback_script_execution` | Undo it with the platform's own rollback (`execution_id`, `confirm` = `execution_id`): inserts are deleted, updates restored, deleted records brought back with their sys_id. Records changed since by anything else are left as they are. Needs the admin role. An unknown outcome names the record to check; never call it again to find out. | write |
+| `rollback_script_execution` | Undo it (`execution_id`) with the platform's own rollback: inserts are deleted, updates restored, deleted records brought back with their sys_id. Without `confirm` it returns the plan and the value to confirm it with, which names that plan on that instance. Records changed since by anything else are left as they are. Needs the admin role. An unknown outcome names the record to check; never call it again to find out. | write |
 | `run_fix_script` | Show a stored fix script (`identifier`: sys_id or exact name); with the `confirm` value that returned, run it unchanged in its own scope with its own rollback setting. An edited script needs a new `confirm`. Cancelled on the instance at `timeout_seconds` (default 40). | execute, write |
 
 ### Example Usage
