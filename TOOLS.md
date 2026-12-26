@@ -86,6 +86,96 @@ change beyond that file.
 
 ---
 
+## describe_instance
+
+Start here on an instance. One call says which instance this is and its release, who is signed in and the roles held, the application new work is created in, the update set that captures changes, whether this server may write or run scripts, and the applications developed on the instance. Read-only; available in the `full`, `readonly`, `developer`, `admin`, `change_manager` and `flow_developer` packages.
+
+A part that cannot be read is listed under INCOMPLETE with the reason and the rest is still returned. The text warns when the current update set is a Default update set or is closed.
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` | Instance auth alias |
+| `applications` | integer | No | `25` | How many applications developed on the instance to list, 0 to 200 |
+
+### Example Output
+
+```
+dev — https://dev.example.com
+  Release      Xanadu · glide-xanadu-07-02-2024__patch4
+  Signed in    pat.dev (Pat Developer)
+  Roles        2, including admin: admin, itil
+
+WORKING IN
+  Application  Global (global)
+  Update set   Default [in progress]
+               This is a Default update set: changes captured in it are not meant to be moved to another instance. Create and select a named one before making changes that should move.
+
+THIS SERVER MAY
+  read         yes
+  write        no    refused by NEX_POLICY_DENY; this is set in the server's environment and a tool call cannot change it
+  execute      yes   run scripts and tests on the instance
+
+NEXT
+  describe_table {table: "<table>"}   everything configured on a table: columns, rules, policies, access controls, form
+```
+
+`structuredContent` carries the same facts: `instance`, `user` (with every role), `version`, `application`, `updateSet`, `customApplications`, `permitted`, `status` and `warnings`. No credential is returned, only the alias and the URL.
+
+---
+
+## describe_table
+
+Start here for anything about a table. One call returns what a record of the table is made of and what acts on it: where the table sits, every column including inherited ones, what runs on the server (business rules, data policies, access controls, flows, legacy workflows) and what runs only in a form (UI policies, client scripts, UI actions, the form layout). Read-only; available in the `full`, `readonly`, `developer`, `admin` and `flow_developer` packages.
+
+The text result is a brief, the same one `nex table` prints:
+
+1. The table and where it sits.
+2. **WHAT EXISTS**: a count of every part, split by the table each item is defined on. A part that could not be read says so and is never shown as 0.
+3. Each part at one line per item. Conditions are cut to 100 characters; script bodies are not included.
+4. **NOT LISTED**: parts that did not fit the size limit, each with the call that lists it.
+5. **MORE**: the exact calls for script bodies, long choice lists, one access control, another form view and the parent table.
+
+Business rules and UI actions defined on the `global` table apply to every table. They are counted and not listed unless `include_global` is true: an out-of-box instance has about 70 global business rules, nearly all of which only define functions for other scripts.
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` | Instance auth alias |
+| `table` | string | Yes | — | Table name, e.g. `incident`. Not the label |
+| `show` | string[] | No | — | Return only these parts, in full, with no size limit: `columns`, `business_rules`, `data_policies`, `acls`, `flows`, `workflows`, `ui_policies`, `client_scripts`, `ui_actions`, `form`, `state_models` |
+| `brief` | boolean | No | `false` | Only the counts of what exists |
+| `include_global` | boolean | No | `false` | Also list what is defined on the `global` table |
+| `include_inactive` | boolean | No | `false` | Also list inactive items and columns |
+| `view` | string | No | Default view | Form view to describe, by name |
+| `max_bytes` | integer | No | `28000` | Size limit of the text. Ignored with `show` |
+
+### Example Usage
+
+```json
+{
+  "name": "describe_table",
+  "arguments": { "table": "incident", "instance": "dev" }
+}
+```
+
+Then, for a part the brief counted but did not list:
+
+```json
+{
+  "name": "describe_table",
+  "arguments": { "table": "incident", "instance": "dev", "show": ["acls"] }
+}
+```
+
+`structuredContent` is the index, not the lists: `table`, `records`, `status`, `facets` (one entry per part with its count, where it takes effect and whether it was read), `warnings` and `next`. The lists are in the text: a whole profile of a real incident table is about 200 KB of JSON and 28 KB as the brief.
+
+Use `discover_table_behavior` for script bodies and `query_table` for the records themselves.
+
+---
+
 ## execute_script
 
 Execute JavaScript on a ServiceNow instance using Scripts - Background.
@@ -287,6 +377,7 @@ Use this for general-purpose data retrieval from any table (incident, sys_user, 
 | `fields` | string | No | all fields | Comma-separated list of field names to return (e.g., `"sys_id,number,short_description"`). |
 | `limit` | number | No | `20` | Maximum number of records to return (1-1000). |
 | `display_value` | boolean | No | `false` | When true, returns display values instead of internal values for reference and choice fields. |
+| `validate` | boolean | No | `true` | Check every field named in `query` and `fields` against the table's columns first, inherited ones included and dot-walks followed. An unknown field is an error naming the column most likely meant, and nothing is queried: the Table API ignores a condition on a field the table does not have and returns unrelated records. |
 
 ### Example Usage
 
@@ -335,6 +426,8 @@ Records returned: 2
 ```
 
 ---
+
+A response that is not a list of records is an error (`the instance returned no list of records`), never an empty result. When the instance reports a total, the output says `Records returned: N of M matching`.
 
 ## find_atf_tests
 
@@ -531,20 +624,18 @@ Tip: Use an application's sys_id as the `scope` parameter in execute_script to r
 
 ## lookup_table
 
-Search for ServiceNow tables by name or label. Queries the `sys_db_object` table to find and validate table names.
+Find ServiceNow tables by name or label. Use it when you have a label (`"Configuration Item"`) and need the internal name (`cmdb_ci`), or to check that a table name exists before using it.
 
-Use this tool to:
-- Verify a table name exists before using it with `query_table` or in GlideRecord scripts
-- Discover the correct internal name for a table when you only know the display label
-- Find related tables (e.g., search `"incident"` to see incident, incident_task, etc.)
-- Check table hierarchy (which table a table extends)
+Matching is case-insensitive and partial, on the name and on the label. The best matches come first: an exact name, then an exact label, then names and labels that start with the term, then the rest by name. `nex table --search` in the CLI uses the same search and gives the same tables in the same order.
+
+No match is an empty result, not an error.
 
 ### Parameters
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
-| `search_term` | string | **Yes** | — | Table name or label to search for. Case-insensitive partial matching (contains). Examples: `"incident"`, `"cmdb_ci"`, `"Change Request"`. |
+| `search_term` | string | **Yes** | — | Part of a table name or label, 1 to 80 characters. Case-insensitive partial matching (contains). Examples: `"incident"`, `"cmdb_ci"`, `"Change Request"`. |
 | `limit` | number | No | `25` | Maximum number of results to return (1-100). |
 
 ### Example Usage
@@ -569,38 +660,32 @@ Found: 3 table(s)
 
 1. incident (Incident)
    sys_id: b4211c11795632108bb291bde809c9e5
-   Extends: Task
-   Extendable: false
+   Extends: task (Task)
+   Extendable: true
    Number prefix: INC
-   Scope: Global
+   Scope: global
 
 2. incident_fact_table (Incident Fact Table)
    sys_id: 0c7b0411791232108bb291bde809c915
    Extendable: false
-   Scope: Global
+   Scope: global
 
 3. incident_task (Incident Task)
    sys_id: f4211c11795632108bb291bde809c953
-   Extends: Task
+   Extends: task (Task)
    Extendable: false
-   Scope: Global
+   Scope: global
 
-Tip: Use the table name (not label) with query_table or in GlideRecord scripts. Use lookup_columns to see the columns available on a table.
+Tip: Use the table name (not label) with query_table or in GlideRecord scripts. Use describe_table for everything configured on a table, or lookup_columns for its columns.
 ```
 
 ---
 
 ## lookup_columns
 
-List or search columns (fields) on a ServiceNow table. Queries the `sys_dictionary` table to find column names, types, and metadata for a given table.
+Search the columns (fields) of a table by name or label. Columns the table inherits are included: a search for `state` on `incident` finds `state`, which `task` defines. Each match shows its element name, label, type, reference target, mandatory and read-only, maximum length, default, and the defining table when that is a parent.
 
-Use this tool to:
-- List all columns on a table to see what fields are available
-- Validate a column name before using it in a query or script
-- Find the correct internal element name when you only know the display label
-- Check column types, whether a field is mandatory, read-only, or a reference
-
-> **Note:** Only columns defined directly on the specified table are returned. Inherited columns (e.g., `priority` on `incident`, which is defined on `task`) are not included. Query the parent table to see inherited fields.
+For every column at once use `discover_table_schema`; for one column's choice values, `explain_field`.
 
 ### Parameters
 
@@ -904,13 +989,11 @@ The table has been added to the search group. Code searches using this group wil
 
 ## discover_table_schema
 
-Discover the full schema of a ServiceNow table including all fields, types, references, and optionally choice values, relationships, UI policies, and business rules. Returns the table name, label, parent class, and for each field: name, label, type, max length, mandatory, read-only, reference table, and default value.
+List every column a record of a table has: the ones the table defines and the ones it inherits from the tables it extends, each with the table that defines it. An incident lists its own columns and `number`, `state`, `priority` and `short_description` from `task`. Dictionary overrides on a child table are applied.
 
-Key use cases:
-- Understand table structure before querying or scripting
-- Discover reference fields and their target tables
-- Find choice values for dropdown fields
-- Review UI policies and business rules defined on a table
+Returns the table name, label and parent table, then one line per column: name, label, type, reference target, mandatory, read-only, default, short choice lists and the defining table. For rules, policies, access controls and the form as well, call `describe_table`, which includes these columns.
+
+The optional sections (choice values, relationships, UI policies, business rules) cover the named table only.
 
 ### Parameters
 
@@ -918,6 +1001,7 @@ Key use cases:
 |-----------|------|----------|---------|-------------|
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `table` | string | **Yes** | — | Table name to discover (e.g., `"incident"`, `"sys_user"`, `"cmdb_ci"`). |
+| `own_only` | boolean | No | `false` | Only the columns the table itself defines |
 | `include_choices` | boolean | No | `false` | Include choice values for fields (queries `sys_choice`). |
 | `include_relationships` | boolean | No | `false` | Include relationship information extracted from reference fields. |
 | `include_ui_policies` | boolean | No | `false` | Include UI policies defined on the table. |
@@ -940,37 +1024,23 @@ Key use cases:
 ### Example Output
 
 ```
-=== Table Schema: incident ===
+=== Table Schema ===
+Table: incident
 Label: Incident
-Parent: task
+Parent Class: task
+Fields: 88 (22 defined on incident, 66 inherited from task)
 
---- Fields (5) ---
+=== Fields ===
+  caller_id  [Caller]  reference  -> sys_user · default (computed)
+  category  [Category]  string(40)  default inquiry · choices: 13, use explain_field
+  close_code  [Resolution code]  string(40)  choices: 11, use explain_field
+  assignment_group  [Assignment group]  reference  -> sys_user_group · from task
+  number  [Number]  string(40)  default (computed) · from task
+  short_description  [Short description]  string(160)  suggestions (any text allowed): 10, use explain_field · from task
+  state  [State]  integer  default 1 · choices: 1 New, 2 In Progress, 3 On Hold, 6 Resolved, 7 Closed, 8 Canceled · from task
+  ...
 
-1. cause (Cause)
-   Type: string | Max Length: 4000
-   Mandatory: false | Read-only: false
-   Default: —
-
-2. caller_id (Caller)
-   Type: reference | Max Length: 32
-   Mandatory: false | Read-only: false
-   Reference: sys_user
-
-...
-
---- Choice Values ---
-
-state:
-  1 = New
-  2 = In Progress
-  3 = On Hold
-  6 = Resolved
-  7 = Closed
-
---- Relationships ---
-
-caller_id -> sys_user (reference)
-assignment_group -> sys_user_group (reference)
+=== 88 field(s) discovered ===
 ```
 
 ---
@@ -989,6 +1059,7 @@ Read configuration affecting a table: business rules, UI actions, client scripts
 | `include_inherited` | boolean | No | `true` | Include applicable ancestor behavior |
 | `include_inactive` | boolean | No | `false` | Include inactive/draft candidates where discoverable |
 | `name` | string | No | — | Metadata name contains this text; maximum 128 characters, no caret or newline |
+| `when` | array | No | — | Business rules only: those that run `before`, `after`, `async` or on `display`. Other kinds are not filtered by it. |
 | `sys_ids` | string[] | No | — | Up to 50 metadata source IDs, each 32 hexadecimal characters; for known flow IDs use `get_behavior_details` |
 | `limit` | integer | No | `50` | Items per category, 1–200 |
 | `cursors` | object | No | — | Category-to-`nextCursor` map; retain the original table, filters and detail selection |
@@ -1789,6 +1860,7 @@ Remove a column, capturing every DELETE (dictionary, labels, and anything the pl
 | `confirm` | string | **Yes** | — | `<table>.<column>` exactly. |
 | `acknowledge_data_loss` | boolean | No | — | The user agreed the column's values are deleted with it. |
 | `acknowledge_dependent_deletes` | boolean | No | — | The user agreed the dependent client scripts and UI policy actions are deleted too. |
+| `acknowledge_orphan_choices` | boolean | No | — | The column has choices of its own and the user agreed they are left behind. Without it a column with choices is refused (`column_has_choices`): remove them first with `remove_choice`. |
 
 ---
 
@@ -2175,8 +2247,8 @@ Assign a task record to a user and optionally an assignment group. Works on any 
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `table` | string | **Yes** | — | Table name (e.g., `"incident"`, `"change_request"`, `"sc_task"`). |
 | `record_sys_id` | string | **Yes** | — | sys_id of the task record to assign. |
-| `assigned_to` | string | **Yes** | — | sys_id or user_name of the user to assign to. |
-| `assignment_group` | string | No | — | sys_id of the assignment group. If provided, updates the `assignment_group` field. |
+| `assigned_to` | string | No | — | sys_id or user_name of the user to assign to. Give this, `assignment_group`, or both. |
+| `assignment_group` | string | No | — | sys_id or exact name of the assignment group. A user or group the instance does not find is an error. |
 
 ### Example Usage
 
@@ -2214,7 +2286,7 @@ Resolve an incident by setting its state to Resolved (6) with resolution notes. 
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `sys_id` | string | **Yes** | — | sys_id of the incident to resolve. |
 | `resolution_notes` | string | **Yes** | — | Notes describing how the incident was resolved. Written to the `close_notes` field. |
-| `close_code` | string | No | — | Close code (e.g., `"Solved (Permanently)"`, `"Solved (Work Around)"`, `"Not Solved (Not Reproducible)"`). |
+| `close_code` | string | No | — | A resolution code this instance offers, by value or label. Read them with `explain_field` on `incident.close_code`: they differ between releases. A code the instance does not offer is refused before anything is written. |
 
 ### Example Usage
 
@@ -2225,7 +2297,7 @@ Resolve an incident by setting its state to Resolved (6) with resolution notes. 
     "instance": "myinstance",
     "sys_id": "abc123def456789",
     "resolution_notes": "Restarted the application server. Service restored.",
-    "close_code": "Solved (Permanently)"
+    "close_code": "Known error"
   }
 }
 ```
@@ -2251,7 +2323,7 @@ Close an incident by setting its state to Closed (7). The incident should typica
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `sys_id` | string | **Yes** | — | sys_id of the incident to close. |
 | `close_notes` | string | **Yes** | — | Notes describing why the incident is being closed. |
-| `close_code` | string | No | — | Close code (e.g., `"Solved (Permanently)"`, `"Solved (Work Around)"`, `"Closed/Resolved by Caller"`). |
+| `close_code` | string | No | — | A resolution code this instance offers, by value or label. Read them with `explain_field` on `incident.close_code`: they differ between releases. A code the instance does not offer is refused before anything is written. |
 
 ### Example Usage
 
@@ -2262,7 +2334,7 @@ Close an incident by setting its state to Closed (7). The incident should typica
     "instance": "myinstance",
     "sys_id": "abc123def456789",
     "close_notes": "Confirmed resolution with caller. No recurrence.",
-    "close_code": "Solved (Permanently)"
+    "close_code": "Known error"
   }
 }
 ```

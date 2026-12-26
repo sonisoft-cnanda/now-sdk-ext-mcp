@@ -130,6 +130,11 @@ const REMEDIATION: Record<string, string> = {
     "The platform will also delete the onChange client scripts and UI policy actions that name this column (counted), " +
     "each captured as a DELETE. Read them first (sys_script_client and sys_ui_policy_action for the table and field), then " +
     "stop and ask the user whether they may be deleted.",
+  column_has_choices:
+    "The column has choices of its own (counted). The platform keeps them when it deletes the column, and once the " +
+    "column is gone remove_choice refuses them, so they can then only be removed in the platform's UI. Remove them " +
+    "first with remove_choice (get_choice_list lists them), or ask the user whether they may be left behind and pass " +
+    "acknowledge_orphan_choices.",
   column_not_deletable:
     "The platform does not allow this column to be deleted: only a u_ column, or a scoped application's own column, can be. " +
     "A vendor column cannot be removed.",
@@ -488,6 +493,10 @@ export function registerRemoveTableColumnTool(server: McpServer): void {
           .boolean()
           .optional()
           .describe("The user agreed the platform also deletes the client scripts and UI policy actions that name the column."),
+        acknowledge_orphan_choices: z
+          .boolean()
+          .optional()
+          .describe("The column has choices and the user agreed they are left behind: the platform keeps them, and they cannot be removed with these tools afterwards."),
         ...targetParams,
       },
     },
@@ -503,6 +512,7 @@ export function registerRemoveTableColumnTool(server: McpServer): void {
               confirm: { table: args.table, column: args.column },
               ...(args.acknowledge_data_loss ? { acknowledgeDataLoss: true } : {}),
               ...(args.acknowledge_dependent_deletes ? { acknowledgeDependentDeletes: true } : {}),
+              ...(args.acknowledge_orphan_choices ? { acknowledgeOrphanChoices: true } : {}),
             }),
           NO_RETRY
         );

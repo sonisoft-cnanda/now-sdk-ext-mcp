@@ -38,6 +38,16 @@ describe('behavior tools through MCP', () => {
     expect(discover).toHaveBeenCalledWith('incident', expect.objectContaining({ categories: ['business_rules'], details: ['scripts', 'dependencies'], dependencyDepth: 1, includeInactive: true, includeInherited: false, maxBytes: 4096 }));
     expect(result.structuredContent).toEqual(empty);
   });
+  it('passes when for business rules as the values sys_script.when stores, and refuses other values', async () => {
+    await client.callTool({ name: 'discover_table_behavior', arguments: { table: 'incident', categories: ['business_rules'], when: ['before', 'async', 'display'] } });
+    expect(discover.mock.calls[0][1]).toMatchObject({ when: ['before', 'async_always', 'async', 'before_display'] });
+    await client.callTool({ name: 'discover_table_behavior', arguments: { table: 'incident' } });
+    expect(discover.mock.calls[1][1]).not.toHaveProperty('when');
+    const refused = await client.callTool({ name: 'discover_table_behavior', arguments: { table: 'incident', when: ['sometimes'] } });
+    expect(refused.isError).toBe(true);
+    expect(discover).toHaveBeenCalledTimes(2);
+  });
+
   it('accepts source references unchanged from discovery', async () => {
     const references: BehaviorReference[] = [{ kind: 'business_rules', sourceTable: 'sys_script', sysId: 'a'.repeat(32) }];
     await client.callTool({ name: 'get_behavior_details', arguments: { references, details: ['scripts'] } });

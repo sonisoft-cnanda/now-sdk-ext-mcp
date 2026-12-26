@@ -42,14 +42,19 @@ export function registerDiscoverTableBehaviorTool(server: McpServer): void {
       include_inherited: z.boolean().optional().describe("Include applicable ancestor behavior; default true."),
       include_inactive: z.boolean().optional().describe("Include inactive/draft candidates where discoverable; default false."),
       name: z.string().optional().describe("Metadata name contains this text."),
+      when: z.array(z.enum(["before", "after", "async", "display"])).min(1).max(4).optional()
+        .describe("Business rules only: the ones that run at these points. Other kinds are not filtered by it."),
       sys_ids: z.array(z.string().regex(/^[a-f0-9]{32}$/i)).max(50).optional().describe("Filter by metadata source sys_ids. For known flow IDs prefer get_behavior_details."),
       limit: z.number().int().min(1).max(200).optional().describe("Items per category; default 50."),
       cursors: z.record(z.enum(BEHAVIOR_CATEGORIES), z.string()).optional().describe("Per-category continuation tokens; retain original filters."),
     },
-  }, async ({ instance, table, categories, include_inherited, include_inactive, name, sys_ids, limit, cursors, details, dependency_depth, max_bytes, scope }) => {
+  }, async ({ instance, table, categories, include_inherited, include_inactive, name, when, sys_ids, limit, cursors, details, dependency_depth, max_bytes, scope }) => {
     try {
       return output(await withConnectionRetry(instance, sn => new TableBehaviorDiscovery(sn).discoverTableBehavior(table, {
         categories, includeInherited: include_inherited, includeInactive: include_inactive, name, sysIds: sys_ids, limit, cursors,
+        // The stored values of sys_script.when: display is before_display, and async is async_always, with the
+        // older, deprecated async kept because rules still carry it.
+        ...(when?.length ? { when: when.flatMap(point => ({ after: ["after"], async: ["async_always", "async"], before: ["before"], display: ["before_display"] })[point]) } : {}),
         details, dependencyDepth: dependency_depth, maxBytes: max_bytes, scope,
       })));
     } catch (error) { return failure(error); }

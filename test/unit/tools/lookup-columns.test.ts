@@ -1,570 +1,120 @@
-import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals'
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import type { EffectiveColumn, EffectiveSchemaOptions, EffectiveSchemaResult, ServiceNowInstance } from '@sonisoft/now-sdk-ext-core';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { createTestClientServer } from '../../helpers/mcp-test-helpers.js';
 
-// ---- Mock external dependencies before importing the module under test ----
-
-const mockWithConnectionRetry = jest.fn<(alias: any, op: any) => Promise<any>>()
-const mockIsRetryableResponse = jest.fn<(resp: any) => boolean>()
-jest.unstable_mockModule('../../../src/common/connection.js', () => ({
-  withConnectionRetry: mockWithConnectionRetry,
-  isRetryableResponse: mockIsRetryableResponse,
-}))
-
-const mockGet = jest.fn<(...args: any[]) => Promise<any>>()
+const read = jest.fn<(table: string, options?: EffectiveSchemaOptions) => Promise<EffectiveSchemaResult>>();
+const retry = jest.fn<(alias: string | undefined, operation: (instance: ServiceNowInstance) => Promise<unknown>) => Promise<unknown>>();
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
-  TableAPIRequest: jest.fn().mockImplementation(() => ({
-    get: mockGet,
-  })),
-}))
-
-// Dynamic import after mocks (required for ESM)
-const { registerLookupColumnsTool } = await import('../../../src/tools/lookup-columns.js')
-
-describe('lookup_columns tool', () => {
-  let server: McpServer
-  let client: Client
-
-  beforeEach(async () => {
-    jest.clearAllMocks()
-    mockWithConnectionRetry.mockImplementation(async (_alias: any, operation: any) => {
-      return operation({})
-    })
-    mockIsRetryableResponse.mockReturnValue(false)
-
-    server = new McpServer({ name: "test-server", version: "1.0.0" })
-    registerLookupColumnsTool(server)
-
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
-    await server.connect(serverTransport)
-
-    client = new Client({ name: "test-client", version: "1.0.0" })
-    await client.connect(clientTransport)
-  })
-
-  afterEach(async () => {
-    await client.close()
-    await server.close()
-  })
-
-  describe('tool registration', () => {
-    it('should be listed as a registered tool', async () => {
-      const { tools } = await client.listTools()
-      const names = tools.map((t) => t.name)
-      expect(names).toContain('lookup_columns')
-    })
-
-    it('should have the expected input schema properties', async () => {
-      const { tools } = await client.listTools()
-      const tool = tools.find((t) => t.name === 'lookup_columns')!
-      const props = tool.inputSchema.properties!
-      expect(props).toHaveProperty('instance')
-      expect(props).toHaveProperty('table')
-      expect(props).toHaveProperty('search_term')
-      expect(props).toHaveProperty('limit')
-    })
-
-    it('should require table but not instance or search_term', async () => {
-      const { tools } = await client.listTools()
-      const tool = tools.find((t) => t.name === 'lookup_columns')!
-      expect(tool.inputSchema.required).toContain('table')
-      expect(tool.inputSchema.required).not.toContain('instance')
-      expect(tool.inputSchema.required).not.toContain('search_term')
-    })
-  })
-
-  describe('query construction', () => {
-    it('should query sys_dictionary table', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      expect(mockGet).toHaveBeenCalledWith('sys_dictionary', expect.any(Object))
-    })
-
-    it('should filter by table name and exclude collection type', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      const q = queryParams.sysparm_query
-      expect(q).toContain('name=incident')
-      expect(q).toContain('internal_type!=collection')
-    })
-
-    it('should use ^NQ for search_term matching on element and column_label', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident', search_term: 'assign' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      const q = queryParams.sysparm_query
-      expect(q).toContain('elementLIKEassign')
-      expect(q).toContain('^NQ')
-      expect(q).toContain('column_labelLIKEassign')
-    })
-
-    it('should not include ^NQ when no search_term', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      const q = queryParams.sysparm_query
-      expect(q).not.toContain('^NQ')
-      expect(q).toBe('name=incident^internal_type!=collection^ORDERBYelement')
-    })
-
-    it('should order results by element', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      expect(queryParams.sysparm_query).toContain('^ORDERBYelement')
-    })
-
-    it('should request the correct fields', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      expect(queryParams.sysparm_fields).toContain('element')
-      expect(queryParams.sysparm_fields).toContain('column_label')
-      expect(queryParams.sysparm_fields).toContain('internal_type')
-      expect(queryParams.sysparm_fields).toContain('reference')
-      expect(queryParams.sysparm_fields).toContain('mandatory')
-    })
-
-    it('should use sysparm_display_value "all"', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      expect(queryParams.sysparm_display_value).toBe('all')
-    })
-
-    it('should pass the limit parameter', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident', limit: 100 },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, any>
-      expect(queryParams.sysparm_limit).toBe(100)
-    })
-
-    it('should pass the instance alias to withConnectionRetry', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident', instance: 'myinstance' },
-      })
-
-      expect(mockWithConnectionRetry).toHaveBeenCalledWith('myinstance', expect.any(Function))
-    })
-  })
-
-  describe('output formatting', () => {
-    it('should show column element, label, type, and metadata', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              element: 'assigned_to',
-              column_label: 'Assigned to',
-              internal_type: { display_value: 'Reference', value: 'reference' },
-              max_length: '32',
-              reference: { display_value: 'User [sys_user]', value: 'sys_user' },
-              mandatory: { display_value: 'false', value: 'false' },
-              active: { display_value: 'true', value: 'true' },
-              read_only: { display_value: 'false', value: 'false' },
-              default_value: '',
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      expect(result.isError).toBeFalsy()
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('assigned_to (Assigned to)')
-      expect(text).toContain('Type: Reference')
-      expect(text).toContain('-> User [sys_user]')
-      expect(text).toContain('Mandatory: false')
-      expect(text).toContain('Read-only: false')
-      expect(text).toContain('Active: true')
-      expect(text).toContain('Max length: 32')
-    })
-
-    it('should show table name in header', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Columns for table: incident')
-    })
-
-    it('should show search term in header when provided', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident', search_term: 'assign' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Search: "assign"')
-    })
-
-    it('should show multiple columns', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              element: 'assigned_to',
-              column_label: 'Assigned to',
-              internal_type: { display_value: 'Reference', value: 'reference' },
-              max_length: '32',
-              reference: { display_value: 'sys_user', value: 'sys_user' },
-              mandatory: { display_value: 'false', value: 'false' },
-              active: { display_value: 'true', value: 'true' },
-              read_only: { display_value: 'false', value: 'false' },
-              default_value: '',
-            },
-            {
-              element: 'assignment_group',
-              column_label: 'Assignment group',
-              internal_type: { display_value: 'Reference', value: 'reference' },
-              max_length: '32',
-              reference: { display_value: 'sys_user_group', value: 'sys_user_group' },
-              mandatory: { display_value: 'false', value: 'false' },
-              active: { display_value: 'true', value: 'true' },
-              read_only: { display_value: 'false', value: 'false' },
-              default_value: '',
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident', search_term: 'assign' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('1. assigned_to (Assigned to)')
-      expect(text).toContain('2. assignment_group (Assignment group)')
-      expect(text).toContain('Found: 2 column(s)')
-    })
-
-    it('should show non-reference type without arrow', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              element: 'short_description',
-              column_label: 'Short description',
-              internal_type: { display_value: 'String', value: 'string' },
-              max_length: '160',
-              reference: { display_value: '', value: '' },
-              mandatory: { display_value: 'false', value: 'false' },
-              active: { display_value: 'true', value: 'true' },
-              read_only: { display_value: 'false', value: 'false' },
-              default_value: '',
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Type: String')
-      expect(text).not.toContain('->')
-    })
-
-    it('should show default value when present', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              element: 'priority',
-              column_label: 'Priority',
-              internal_type: { display_value: 'Integer', value: 'integer' },
-              max_length: '40',
-              reference: { display_value: '', value: '' },
-              mandatory: { display_value: 'false', value: 'false' },
-              active: { display_value: 'true', value: 'true' },
-              read_only: { display_value: 'false', value: 'false' },
-              default_value: '4',
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Default: 4')
-    })
-
-    it('should show "No columns found" with search_term guidance', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident', search_term: 'nonexistent_xyz' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('No columns matching "nonexistent_xyz"')
-      expect(text).toContain('incident')
-    })
-
-    it('should show "No columns found" with table verification guidance when no search_term', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'fake_table_xyz' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('No columns found for table "fake_table_xyz"')
-      expect(text).toContain('lookup_table')
-    })
-
-    it('should include tip about element names', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              element: 'priority',
-              column_label: 'Priority',
-              internal_type: { display_value: 'Integer', value: 'integer' },
-              max_length: '40',
-              reference: { display_value: '', value: '' },
-              mandatory: { display_value: 'false', value: 'false' },
-              active: { display_value: 'true', value: 'true' },
-              read_only: { display_value: 'false', value: 'false' },
-              default_value: '',
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('element names')
-      expect(text).toContain('query_table')
-    })
-
-    it('should handle plain string fields (non-display-value objects)', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              element: 'state',
-              column_label: 'State',
-              internal_type: 'integer',
-              max_length: '40',
-              reference: '',
-              mandatory: 'false',
-              active: 'true',
-              read_only: 'false',
-              default_value: '1',
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      expect(result.isError).toBeFalsy()
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('state (State)')
-      expect(text).toContain('Type: integer')
-    })
-  })
-
-  describe('error handling', () => {
-    it('should return isError when credentials fail', async () => {
-      mockWithConnectionRetry.mockRejectedValue(
-        new Error('No credentials found for auth alias "bad"')
-      )
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      expect(result.isError).toBe(true)
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Error looking up columns')
-      expect(text).toContain('No credentials found')
-    })
-
-    it('should return isError when API returns non-200 status', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: null,
-        status: 403,
-        statusText: 'Forbidden',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      expect(result.isError).toBe(true)
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('HTTP 403')
-      expect(text).toContain('Forbidden')
-    })
-
-    it('should return isError when TableAPIRequest.get throws', async () => {
-      mockGet.mockRejectedValue(new Error('Network error'))
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      expect(result.isError).toBe(true)
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Error looking up columns')
-      expect(text).toContain('Network error')
-    })
-
-    it('should check isRetryableResponse', async () => {
-      mockIsRetryableResponse.mockReturnValue(true)
-      mockGet.mockResolvedValue({
-        bodyObject: null,
-        status: null,
-        statusText: null,
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_columns',
-        arguments: { table: 'incident' },
-      })
-
-      expect(mockIsRetryableResponse).toHaveBeenCalled()
-      expect(result.isError).toBe(true)
-    })
-  })
-})
+  EffectiveSchema: jest.fn().mockImplementation(() => ({ read })),
+  isTableReadError: (value: unknown) => (value as { name?: string } | undefined)?.name === 'TableReadError',
+}));
+jest.unstable_mockModule('../../../src/common/connection.js', () => ({ withConnectionRetry: retry }));
+const { registerLookupColumnsTool } = await import('../../../src/tools/lookup-columns.js');
+
+let client: Client;
+let server: McpServer;
+const text = (result: unknown): string => (result as { content: Array<{ text: string }> }).content[0].text;
+const column = (name: string, label: string, definedOn: string, extra: Partial<EffectiveColumn> = {}): EffectiveColumn => ({
+  active: true, definedOn, inherited: definedOn !== 'incident', label, mandatory: false, name, readOnly: false, system: false, type: 'string', ...extra,
+});
+const schema = (columns: EffectiveColumn[]): EffectiveSchemaResult => ({
+  ancestors: [{ label: 'Task', name: 'task', sysId: 'b'.repeat(32) }], columns,
+  counts: { byTable: [], mandatory: 0, reference: 0, system: 0, total: columns.length, withChoices: 0 },
+  status: 'complete', table: { label: 'Incident', name: 'incident', sysId: 'a'.repeat(32) }, warnings: [],
+});
+const COLUMNS = [
+  column('caller_id', 'Caller', 'incident', { mandatory: true, maxLength: 32, reference: 'sys_user', type: 'reference' }),
+  column('incident_state', 'Incident state', 'incident', { choices: { allowsNone: false, count: 6, kind: 'dropdown', table: 'incident' }, type: 'integer' }),
+  column('number', 'Number', 'task', { default: { dynamic: true, from: 'task', source: 'dictionary', value: 'javascript:getNextObjNumberPadded();' }, maxLength: 40, readOnly: true }),
+  column('short_description', 'Short description', 'task', { choices: { count: 10, kind: 'suggestion', table: 'task' }, maxLength: 160 }),
+  column('state', 'State', 'task', { default: { dynamic: false, from: 'task', source: 'dictionary', value: '1' }, type: 'integer' }),
+];
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  retry.mockImplementation(async (_alias, operation) => operation({} as ServiceNowInstance));
+  read.mockResolvedValue(schema(COLUMNS));
+  ({ client, server } = await createTestClientServer(registerLookupColumnsTool));
+});
+afterEach(async () => { await client.close(); await server.close(); });
+const call = (args: Record<string, unknown>) => client.callTool({ name: 'lookup_columns', arguments: args });
+
+describe('lookup_columns through MCP', () => {
+  it('is registered read-only, requires only the table, and says it includes inherited columns', async () => {
+    const tool = (await client.listTools()).tools.find(candidate => candidate.name === 'lookup_columns')!;
+    expect(tool.annotations?.readOnlyHint).toBe(true);
+    expect(tool.inputSchema.required).toEqual(['table']);
+    expect(tool.description).toContain('Columns the table inherits are included');
+  });
+
+  it('finds a column the table inherits, and says which table defines it', async () => {
+    // The reason this tool was rewritten: a search for "state" on incident found incident_state and not state.
+    const output = text(await call({ table: 'incident', search_term: 'state', instance: 'dev' }));
+    expect(retry.mock.calls[0][0]).toBe('dev');
+    expect(read).toHaveBeenCalledWith('incident', { inlineChoices: 0 });
+    expect(output).toContain('=== Columns for table: incident ===\nSearch: "state"\nFound: 2 column(s)');
+    expect(output).toContain('1. incident_state (Incident state)\n   Type: integer\n   Mandatory: false | Read-only: false');
+    expect(output).toContain('2. state (State)\n   Type: integer\n   Mandatory: false | Read-only: false\n   Defined on: task (inherited)\n   Default: 1');
+  });
+
+  it('matches the label as well as the name, ignoring case', async () => {
+    const output = text(await call({ table: 'incident', search_term: 'CALLER' }));
+    expect(output).toContain('Found: 1 column(s)');
+    expect(output).toContain('1. caller_id (Caller)\n   Type: reference -> sys_user\n   Mandatory: true | Read-only: false\n   Max length: 32');
+    expect(output).not.toContain('Defined on');
+  });
+
+  it('lists every column without a search term, up to the limit, and says when there are more', async () => {
+    expect(text(await call({ table: 'incident' }))).toContain('Found: 5 column(s)\n');
+    const limited = text(await call({ table: 'incident', limit: 2 }));
+    expect(limited).toContain('Found: 5 column(s), showing the first 2; raise limit or narrow the search for the rest');
+    expect(limited).toContain('2. incident_state');
+    expect(limited).not.toContain('3. number');
+  });
+
+  it('does not present a computed default as a value, and points at explain_field for choices', async () => {
+    const output = text(await call({ table: 'incident' }));
+    expect(output).toContain('   Default: (computed when the record is created)');
+    expect(output).not.toContain('getNextObjNumberPadded');
+    expect(output).toContain('   Choices: 6; values with explain_field {table: "incident", field: "incident_state"}');
+    expect(output).toContain('   Choices: 10 suggestions (any text allowed); values with explain_field {table: "incident", field: "short_description"}');
+  });
+
+  it('ends with the tip about element names', async () => {
+    expect(text(await call({ table: 'incident' }))).toContain('Tip: Use column element names (left of parentheses)');
+  });
+
+  it('says what to try when nothing matches', async () => {
+    const output = text(await call({ table: 'incident', search_term: 'zzz' }));
+    expect(output).toContain('Found: 0 column(s)');
+    expect(output).toContain('No columns matching "zzz" found on table "incident" or the tables it extends.');
+    expect(output).toContain('discover_table_schema {table: "incident"}');
+  });
+
+  it('says so when the list is incomplete', async () => {
+    read.mockResolvedValue({ ...schema(COLUMNS), status: 'partial', warnings: [{ code: 'truncated', message: 'More than 20000 columns.' }] });
+    expect(text(await call({ table: 'incident' }))).toContain('INCOMPLETE: More than 20000 columns.');
+  });
+
+  it('rejects a table name that is not one before reaching the instance', async () => {
+    const result = await call({ table: 'incident^ORactive=true' });
+    expect(result.isError).toBe(true);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('names the tool that finds a table when the table does not exist', async () => {
+    read.mockRejectedValue(Object.assign(new Error('Table nope was not found, or this user cannot read its definition.'), { name: 'TableReadError', warning: { code: 'not_found' } }));
+    const result = await call({ table: 'nope' });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toBe('Error looking up columns: Table nope was not found, or this user cannot read its definition. Find the table name with lookup_table.');
+  });
+
+  it('reports any other failure as an error result', async () => {
+    read.mockRejectedValue(new Error('socket hang up'));
+    const result = await call({ table: 'incident' });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toBe('Error looking up columns: socket hang up');
+  });
+});

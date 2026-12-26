@@ -29,7 +29,8 @@
  */
 
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ScopeManager, UpdateSetManager, SchemaDiscovery } from "@sonisoft/now-sdk-ext-core";
+import { ScopeManager, UpdateSetManager, EffectiveSchema } from "@sonisoft/now-sdk-ext-core";
+import { toSchemaDocument } from "../common/effective-schema.js";
 import { withConnectionRetry } from "../common/connection.js";
 import { readAuthStatus } from "../common/auth-status.js";
 
@@ -145,19 +146,15 @@ export function registerServiceNowResources(server: McpServer): void {
         "table-schema",
         "servicenow://{alias}/schema/{table}",
         "Table schema",
-        "Fields, types and references for a table. Mirrors discover_table_schema with its " +
-            "optional sections off, so this stays cheap enough to attach as context.",
+        "Every column of a table, inherited ones included, with type, reference and the table that " +
+            "defines it. Mirrors discover_table_schema with its optional sections off, so this stays " +
+            "cheap enough to attach as context.",
         async (alias, vars) =>
             withConnectionRetry(alias, async (snInstance) =>
-                new SchemaDiscovery(snInstance).discoverTableSchema(vars.table, {
-                    // The expensive sections are opt-in on the tool for good reason;
-                    // a resource is attached rather than deliberately invoked, so it
-                    // should not silently pull choices and business rules too.
-                    includeChoiceTables: false,
-                    includeRelationships: false,
-                    includeUIPolicies: false,
-                    includeBusinessRules: false,
-                }),
+                // Columns only, inherited ones included: a resource is attached rather than
+                // deliberately invoked, so it does not pull choice lists, rules or policies.
+                // inlineChoices 0 keeps it cheap: counts of choices, not their values.
+                toSchemaDocument(await new EffectiveSchema(snInstance).read(vars.table, { inlineChoices: 0 })),
             ),
     );
 }

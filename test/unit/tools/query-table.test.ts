@@ -13,7 +13,21 @@ jest.unstable_mockModule('../../../src/common/connection.js', () => ({
 }))
 
 const mockGet = jest.fn<(...args: any[]) => Promise<any>>()
+// Core's real field check runs; only the columns it reads are the test's.
+const realCore = await import('@sonisoft/now-sdk-ext-core')
+const column = (name: string, reference?: string) => ({ active: true, definedOn: 'task', inherited: true, label: name, mandatory: false, name, readOnly: false, system: false, type: reference ? 'reference' : 'string', ...(reference ? { reference } : {}) })
+const schemaFor = (table: string, names: Array<[string, string?]>) => ({ ancestors: [], columns: names.map(([name, reference]) => column(name, reference)),
+  counts: { byTable: [], mandatory: 0, reference: 0, system: 0, total: names.length, withChoices: 0 }, status: 'complete', table: { label: table, name: table, sysId: 'a'.repeat(32) }, warnings: [] })
+const mockSchemaRead = jest.fn<(table: string) => Promise<any>>()
+const defaultSchemas: Record<string, any> = {
+  incident: schemaFor('incident', [['active'], ['caller_id', 'sys_user'], ['number'], ['priority'], ['short_description'], ['sys_id']]),
+  sys_user: schemaFor('sys_user', [['department'], ['email'], ['sys_id']]),
+}
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
+  checkQueryFields: realCore.checkQueryFields,
+  fieldList: realCore.fieldList,
+  isPolicyRefusal: realCore.isPolicyRefusal,
+  queryFieldReader: () => (table: string) => mockSchemaRead(table),
   TableAPIRequest: jest.fn().mockImplementation(() => ({
     get: mockGet,
   })),
@@ -28,6 +42,7 @@ describe('query_table tool', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks()
+    mockSchemaRead.mockImplementation(async (table: string) => { if (defaultSchemas[table]) return defaultSchemas[table]; throw new Error(`Table ${table} was not found, or this user cannot read its definition.`) })
     mockWithConnectionRetry.mockImplementation(async (_alias: any, operation: any) => {
       return operation({})
     })
@@ -345,4 +360,55 @@ describe('query_table tool', () => {
       expect(text).toContain('Error querying table')
     })
   })
+
+  describe('fields the table does not have, and responses that are not a list (NSE-6, NSE-32)', () => {
+    const ok = (result: unknown, headers: Record<string, string> = {}) => ({ status: 200, statusText: 'OK', headers, bodyObject: { result } })
+    const callTool = (args: Record<string, unknown>) => client.callTool({ name: 'query_table', arguments: { table: 'incident', ...args } })
+    const text = (result: any) => (result.content as any[])[0].text as string
+    beforeEach(() => {
+      mockWithConnectionRetry.mockImplementation(async (_alias: any, op: any) => op({}))
+      mockIsRetryableResponse.mockReturnValue(false)
+    })
+
+    it('refuses an unknown field in the query before querying, with the column meant', async () => {
+      const result = await callTool({ query: 'active=true^priorty=1' })
+      expect(result.isError).toBe(true)
+      expect(text(result)).toMatch(/^unknown field 'priorty' on incident \(did you mean priority\?\)\. The Table API ignores/)
+      expect(mockGet).not.toHaveBeenCalled()
+    })
+
+    it('follows a dot-walk, and checks the fields list too', async () => {
+      const walk = await callTool({ query: 'caller_id.departmnt=IT' })
+      expect(text(walk)).toContain("unknown field 'departmnt' on sys_user, in 'caller_id.departmnt' (did you mean department?)")
+      const listed = await callTool({ fields: 'number,shortdescription' })
+      expect(text(listed)).toContain("unknown field 'shortdescription' on incident")
+      expect(mockGet).not.toHaveBeenCalled()
+    })
+
+    it('queries with validate: false, and says what it could not check when the columns cannot be read', async () => {
+      mockGet.mockResolvedValue(ok([{ number: 'INC1' }]))
+      expect((await callTool({ query: 'priorty=1', validate: false })).isError).toBeFalsy()
+      expect(mockSchemaRead).not.toHaveBeenCalled()
+      mockSchemaRead.mockRejectedValue(new Error('HTTP 403'))
+      const unread = await callTool({ query: 'priority=1' })
+      expect(unread.isError).toBeFalsy()
+      expect(text(unread)).toContain('Not checked: the fields were not checked')
+    })
+
+    it.each([[undefined, 'no result'], [null, 'result null'], [{ a: 1 }, 'result object'], [[1, 2], 'a result with entries that are not records']])(
+      'reports a result of %j as an error, never as no records', async (result, shape) => {
+        mockGet.mockResolvedValue(ok(result))
+        const outcome = await callTool({ query: 'active=true' })
+        expect(outcome.isError).toBe(true)
+        expect(text(outcome)).toBe(`Error querying table "incident": the instance returned no list of records (HTTP 200 with ${shape}).`)
+      })
+
+    it('says how many match in all when the instance gives the total', async () => {
+      mockGet.mockResolvedValue(ok([{ number: 'INC1' }, { number: 'INC2' }], { 'x-total-count': '57' }))
+      expect(text(await callTool({ query: 'active=true', limit: 2 }))).toContain('Records returned: 2 of 57 matching')
+      mockGet.mockResolvedValue(ok([]))
+      expect(text(await callTool({ query: 'active=true' }))).toContain('No records found matching the query.')
+    })
+  })
 })
+

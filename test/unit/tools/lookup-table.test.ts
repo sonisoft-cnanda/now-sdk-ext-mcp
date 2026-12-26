@@ -1,413 +1,103 @@
-import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals'
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import type { ServiceNowInstance, TableSearchOptions, TableSearchResult } from '@sonisoft/now-sdk-ext-core';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { createTestClientServer } from '../../helpers/mcp-test-helpers.js';
 
-// ---- Mock external dependencies before importing the module under test ----
-
-const mockWithConnectionRetry = jest.fn<(alias: any, op: any) => Promise<any>>()
-const mockIsRetryableResponse = jest.fn<(resp: any) => boolean>()
-jest.unstable_mockModule('../../../src/common/connection.js', () => ({
-  withConnectionRetry: mockWithConnectionRetry,
-  isRetryableResponse: mockIsRetryableResponse,
-}))
-
-const mockGet = jest.fn<(...args: any[]) => Promise<any>>()
+const search = jest.fn<(term: string, options?: TableSearchOptions) => Promise<TableSearchResult>>();
+const retry = jest.fn<(alias: string | undefined, operation: (instance: ServiceNowInstance) => Promise<unknown>) => Promise<unknown>>();
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
-  TableAPIRequest: jest.fn().mockImplementation(() => ({
-    get: mockGet,
-  })),
-}))
+  TableHierarchy: jest.fn().mockImplementation(() => ({ search })),
+  isTableReadError: (value: unknown) => (value as { name?: string } | undefined)?.name === 'TableReadError',
+}));
+jest.unstable_mockModule('../../../src/common/connection.js', () => ({ withConnectionRetry: retry }));
+const { registerLookupTableTool } = await import('../../../src/tools/lookup-table.js');
 
-// Dynamic import after mocks (required for ESM)
-const { registerLookupTableTool } = await import('../../../src/tools/lookup-table.js')
+let client: Client;
+let server: McpServer;
+const text = (result: unknown): string => (result as { content: Array<{ text: string }> }).content[0].text;
+const call = (args: Record<string, unknown>) => client.callTool({ name: 'lookup_table', arguments: args });
+const A = 'a'.repeat(32);
+const B = 'b'.repeat(32);
+const found: TableSearchResult = {
+  term: 'incident', total: 2, truncated: false,
+  tables: [
+    { name: 'incident', label: 'Incident', sysId: A, extends: { name: 'task', label: 'Task' }, scope: 'global', extendable: true, numberPrefix: 'INC', matched: 'both' },
+    { name: 'incident_alert', label: 'Incident Alert', sysId: B, extendable: false, matched: 'both' },
+  ],
+};
 
-describe('lookup_table tool', () => {
-  let server: McpServer
-  let client: Client
+beforeEach(async () => {
+  jest.clearAllMocks();
+  retry.mockImplementation(async (_alias, operation) => operation({} as ServiceNowInstance));
+  search.mockResolvedValue(found);
+  ({ client, server } = await createTestClientServer(registerLookupTableTool));
+});
+afterEach(async () => { await client.close(); await server.close(); });
 
-  beforeEach(async () => {
-    jest.clearAllMocks()
-    mockWithConnectionRetry.mockImplementation(async (_alias: any, operation: any) => {
-      return operation({})
-    })
-    mockIsRetryableResponse.mockReturnValue(false)
+describe('lookup_table through MCP', () => {
+  it('is registered read-only and requires only the search term', async () => {
+    const tool = (await client.listTools()).tools.find(candidate => candidate.name === 'lookup_table')!;
+    expect(tool.annotations?.readOnlyHint).toBe(true);
+    expect(tool.inputSchema.required).toEqual(['search_term']);
+    expect(Object.keys(tool.inputSchema.properties ?? {}).sort()).toEqual(['instance', 'limit', 'search_term']);
+    expect(tool.description).toContain('The best matches come first');
+  });
 
-    server = new McpServer({ name: "test-server", version: "1.0.0" })
-    registerLookupTableTool(server)
+  it('uses core\'s table search, which the CLI uses too, with the alias and the limit', async () => {
+    await call({ search_term: 'incident', instance: 'dev', limit: 10 });
+    expect(retry.mock.calls[0][0]).toBe('dev');
+    expect(search).toHaveBeenCalledWith('incident', { limit: 10 });
+    await call({ search_term: 'incident' });
+    expect(search).toHaveBeenLastCalledWith('incident', { limit: 25 });
+  });
 
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
-    await server.connect(serverTransport)
+  it('prints each table with the parent by name, where the label alone used to be printed', async () => {
+    expect(text(await call({ search_term: 'incident' }))).toBe([
+      '=== Table Search Results ===',
+      'Search: "incident"',
+      'Found: 2 table(s)',
+      '',
+      '1. incident (Incident)',
+      `   sys_id: ${A}`,
+      '   Extends: task (Task)',
+      '   Extendable: true',
+      '   Number prefix: INC',
+      '   Scope: global',
+      '',
+      '2. incident_alert (Incident Alert)',
+      `   sys_id: ${B}`,
+      '   Extendable: false',
+      '',
+      'Tip: Use the table name (not label) with query_table or in GlideRecord scripts. Use describe_table for everything configured on a table, or lookup_columns for its columns.',
+    ].join('\n'));
+  });
 
-    client = new Client({ name: "test-client", version: "1.0.0" })
-    await client.connect(clientTransport)
-  })
+  it('says how many there are when not all are shown', async () => {
+    search.mockResolvedValue({ ...found, total: 40 });
+    expect(text(await call({ search_term: 'incident' }))).toContain('Found: 40 table(s), the 2 nearest shown');
+    search.mockResolvedValue({ ...found, total: 500, truncated: true });
+    expect(text(await call({ search_term: 'incident' }))).toContain('Found: more than 500 table(s), the 2 nearest shown');
+  });
 
-  afterEach(async () => {
-    await client.close()
-    await server.close()
-  })
+  it('reports no match as a result, not an error', async () => {
+    search.mockResolvedValue({ term: 'zzz', tables: [], total: 0, truncated: false });
+    const result = await call({ search_term: 'zzz' });
+    expect(result.isError).toBeFalsy();
+    expect(text(result)).toContain('Found: 0 table(s)');
+    expect(text(result)).toContain('No tables found matching your search.');
+  });
 
-  describe('tool registration', () => {
-    it('should be listed as a registered tool', async () => {
-      const { tools } = await client.listTools()
-      const names = tools.map((t) => t.name)
-      expect(names).toContain('lookup_table')
-    })
-
-    it('should have the expected input schema properties', async () => {
-      const { tools } = await client.listTools()
-      const tool = tools.find((t) => t.name === 'lookup_table')!
-      const props = tool.inputSchema.properties!
-      expect(props).toHaveProperty('instance')
-      expect(props).toHaveProperty('search_term')
-      expect(props).toHaveProperty('limit')
-    })
-
-    it('should require search_term', async () => {
-      const { tools } = await client.listTools()
-      const tool = tools.find((t) => t.name === 'lookup_table')!
-      expect(tool.inputSchema.required).toContain('search_term')
-      expect(tool.inputSchema.required).not.toContain('instance')
-    })
-  })
-
-  describe('query construction', () => {
-    it('should use LIKE matching on name and label with ^NQ', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      const q = queryParams.sysparm_query
-      expect(q).toContain('nameLIKEincident')
-      expect(q).toContain('^NQ')
-      expect(q).toContain('labelLIKEincident')
-    })
-
-    it('should order results by name', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      expect(queryParams.sysparm_query).toContain('^ORDERBYname')
-    })
-
-    it('should query sys_db_object table', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      expect(mockGet).toHaveBeenCalledWith('sys_db_object', expect.any(Object))
-    })
-
-    it('should request the correct fields', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      expect(queryParams.sysparm_fields).toContain('sys_id')
-      expect(queryParams.sysparm_fields).toContain('name')
-      expect(queryParams.sysparm_fields).toContain('label')
-      expect(queryParams.sysparm_fields).toContain('super_class')
-      expect(queryParams.sysparm_fields).toContain('is_extendable')
-    })
-
-    it('should use sysparm_display_value "all"', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
-      expect(queryParams.sysparm_display_value).toBe('all')
-    })
-
-    it('should pass the limit parameter', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident', limit: 10 },
-      })
-
-      const queryParams = mockGet.mock.calls[0][1] as Record<string, any>
-      expect(queryParams.sysparm_limit).toBe(10)
-    })
-
-    it('should pass the instance alias to withConnectionRetry', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident', instance: 'myinstance' },
-      })
-
-      expect(mockWithConnectionRetry).toHaveBeenCalledWith('myinstance', expect.any(Function))
-    })
-  })
-
-  describe('output formatting', () => {
-    it('should show table name, label, parent, and metadata', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              sys_id: 'abc123',
-              name: 'incident',
-              label: 'Incident',
-              super_class: { display_value: 'Task', value: 'task-sys-id' },
-              is_extendable: { display_value: 'true', value: 'true' },
-              number_ref: { display_value: 'INC', value: 'inc-ref-id' },
-              sys_scope: { display_value: 'Global', value: 'global-id' },
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      expect(result.isError).toBeFalsy()
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('incident (Incident)')
-      expect(text).toContain('sys_id: abc123')
-      expect(text).toContain('Extends: Task')
-      expect(text).toContain('Extendable: true')
-      expect(text).toContain('Number prefix: INC')
-      expect(text).toContain('Scope: Global')
-      expect(text).toContain('Found: 1 table(s)')
-    })
-
-    it('should show multiple results', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              sys_id: 'abc123',
-              name: 'incident',
-              label: 'Incident',
-              super_class: { display_value: 'Task', value: 'task-id' },
-              is_extendable: { display_value: 'true', value: 'true' },
-              number_ref: { display_value: 'INC', value: '' },
-              sys_scope: { display_value: 'Global', value: '' },
-            },
-            {
-              sys_id: 'def456',
-              name: 'incident_alert',
-              label: 'Incident Alert',
-              super_class: { display_value: '', value: '' },
-              is_extendable: { display_value: 'false', value: 'false' },
-              number_ref: { display_value: '', value: '' },
-              sys_scope: { display_value: 'Global', value: '' },
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('1. incident (Incident)')
-      expect(text).toContain('2. incident_alert (Incident Alert)')
-      expect(text).toContain('Found: 2 table(s)')
-    })
-
-    it('should show "No tables found" when result is empty', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: { result: [] },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'nonexistent_xyz' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Found: 0 table(s)')
-      expect(text).toContain('No tables found')
-    })
-
-    it('should include tip about query_table and lookup_columns', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              sys_id: 'abc123',
-              name: 'incident',
-              label: 'Incident',
-              super_class: { display_value: '', value: '' },
-              is_extendable: { display_value: 'true', value: 'true' },
-              number_ref: { display_value: '', value: '' },
-              sys_scope: { display_value: '', value: '' },
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('query_table')
-      expect(text).toContain('lookup_columns')
-    })
-
-    it('should handle plain string fields (non-display-value objects)', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: {
-          result: [
-            {
-              sys_id: 'abc123',
-              name: 'my_table',
-              label: 'My Table',
-              super_class: '',
-              is_extendable: 'false',
-              number_ref: '',
-              sys_scope: 'Global',
-            },
-          ],
-        },
-        status: 200,
-        statusText: 'OK',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'my_table' },
-      })
-
-      expect(result.isError).toBeFalsy()
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('my_table (My Table)')
-      expect(text).toContain('Scope: Global')
-    })
-  })
-
-  describe('error handling', () => {
-    it('should return isError when credentials fail', async () => {
-      mockWithConnectionRetry.mockRejectedValue(
-        new Error('No credentials found for auth alias "bad"')
-      )
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      expect(result.isError).toBe(true)
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Error looking up tables')
-      expect(text).toContain('No credentials found')
-    })
-
-    it('should return isError when API returns non-200 status', async () => {
-      mockGet.mockResolvedValue({
-        bodyObject: null,
-        status: 403,
-        statusText: 'Forbidden',
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      expect(result.isError).toBe(true)
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('HTTP 403')
-      expect(text).toContain('Forbidden')
-    })
-
-    it('should return isError when TableAPIRequest.get throws', async () => {
-      mockGet.mockRejectedValue(new Error('Network error'))
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      expect(result.isError).toBe(true)
-      const text = (result.content as any[])[0].text
-      expect(text).toContain('Error looking up tables')
-      expect(text).toContain('Network error')
-    })
-
-    it('should check isRetryableResponse', async () => {
-      mockIsRetryableResponse.mockReturnValue(true)
-      mockGet.mockResolvedValue({
-        bodyObject: null,
-        status: null,
-        statusText: null,
-      })
-
-      const result = await client.callTool({
-        name: 'lookup_table',
-        arguments: { search_term: 'incident' },
-      })
-
-      expect(mockIsRetryableResponse).toHaveBeenCalled()
-      // withConnectionRetry should have been called (the retry logic handles the thrown error)
-      expect(result.isError).toBe(true)
-    })
-  })
-})
+  it('reports a failed read, a refused term and a failed connection as errors', async () => {
+    search.mockRejectedValue(Object.assign(new Error('x'), { name: 'TableReadError', warning: { code: 'permission_denied', message: 'sys_db_object could not be read: HTTP 403.' } }));
+    const denied = await call({ search_term: 'incident' });
+    expect(denied.isError).toBe(true);
+    expect(text(denied)).toBe('Error looking up tables: sys_db_object could not be read: HTTP 403.');
+    search.mockRejectedValue(new Error('A table search needs a term of 1 to 80 characters, without ^ or a line break.'));
+    expect(text(await call({ search_term: 'a^b' }))).toContain('A table search needs a term of 1 to 80 characters');
+    retry.mockRejectedValue(new Error('No credentials found for alias "nope"'));
+    const failed = await call({ search_term: 'incident', instance: 'nope' });
+    expect(failed.isError).toBe(true);
+    expect(text(failed)).toBe('Error looking up tables: No credentials found for alias "nope"');
+  });
+});

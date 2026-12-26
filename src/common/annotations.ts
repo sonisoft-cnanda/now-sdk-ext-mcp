@@ -342,6 +342,10 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     query_syslog: READ,
     query_table: READ,
 
+    // ---- start here: one call for an instance, one for a table
+    describe_instance: READ,
+    describe_table: READ,
+
     // ---- schema
     discover_table_schema: READ,
     discover_table_behavior: READ,
