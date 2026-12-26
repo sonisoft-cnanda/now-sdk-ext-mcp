@@ -1,11 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FixScriptRunner, ScriptRollbackManager, isPolicyRefusal, type FixScriptPlan, type ScriptRollbackPlan, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
+import { FixScriptRunner, ScriptRollbackManager, type FixScriptPlan, type ScriptRollbackPlan, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
-import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
+import { clean, dataBlock, text } from "../common/tool-text.js";
 import { scriptOutcome, scriptStopResult, timeoutParam } from "../common/script-run-text.js";
-import { tokenOf } from "../common/plan-confirm.js";
+import { changeFailure, changeTime, confirmParam, failure, hostOf, mismatch, refused, tokenOf } from "../common/plan-confirm.js";
 import { instanceParam } from "./working-set.js";
 
 const executionParam = z
@@ -20,9 +20,11 @@ function planLines(plan: ScriptRollbackPlan): string[] {
   ];
 }
 
-const failure = (lines: string[]) => ({ ...text(lines), isError: true });
-const messageOf = (error: unknown): string => cleanMessage(error instanceof Error ? error.message : String(error));
-const refused = (tool: string, error: unknown): string => `Error (${tool}): ${isPolicyRefusal(error) ? "refused by policy: " : ""}${messageOf(error)}`;
+const scriptBlock = (plan: ScriptRollbackPlan): string => dataBlock(plan.script, "The script that ran", "read sys_script_execution_history");
+/** Names the run, what undoing it reverts, and the instance: a clone can hold the same run. */
+const rollbackToken = (sn: ServiceNowInstance, plan: ScriptRollbackPlan): string => tokenOf(sn, [plan.executionId, plan.rollbackContext, plan.operations, plan.total, plan.script]);
+/** Planning and the rollback share this: under the 60 seconds many MCP clients wait, with time to read it back. */
+const ROLLBACK_MS = 45_000;
 
 /** Names exactly what was shown and where: a fix script edited afterwards, or the one on another instance, does not match. */
 const planToken = (sn: ServiceNowInstance, plan: FixScriptPlan): string => tokenOf(sn, [plan.sysId, plan.scope, plan.recordForRollback, plan.script]);
@@ -45,7 +47,7 @@ export function registerPreviewScriptRollbackTool(server: McpServer): void {
     async ({ instance, execution_id }) => {
       try {
         const plan = await withConnectionRetry(instance, (sn) => new ScriptRollbackManager(sn).previewRollback(execution_id));
-        return text([...planLines(plan), "Nothing was changed.", dataBlock(plan.script, "The script that ran", "read sys_script_execution_history")]);
+        return text([...planLines(plan), "Nothing was changed.", scriptBlock(plan)]);
       } catch (error) {
         return failure([refused("preview_script_rollback", error)]);
       }
@@ -62,35 +64,36 @@ export function registerRollbackScriptExecutionTool(server: McpServer): void {
       description:
         "Undo a recorded background script run with the platform's own rollback: inserted records are deleted, updated ones restored, " +
         "deleted ones brought back with their sys_id. Records that anything else has changed since are left as they are. Needs the " +
-        "admin role. Success is read back.\n\n" +
-        "IMPORTANT: this changes records and cannot itself be undone. Call preview_script_rollback first, show the user what would be " +
-        "reverted, and call this only when they agree. If the outcome is unknown, check the record the error names; never call it again " +
+        "admin role. Success is read back. " +
+        "Without confirm it only returns what would be reverted.\n\n" +
+        "IMPORTANT: this changes records and cannot itself be undone. Show the user what would be reverted and on which instance, and " +
+        "call it with confirm only when they agree. If the outcome is unknown, check the record the error names; never call it again " +
         "to find out.",
       inputSchema: {
         instance: instanceParam,
         execution_id: executionParam,
-        confirm: z.string().regex(/^[0-9a-f]{32}$/).describe("The same execution_id again, to confirm."),
+        confirm: confirmParam("undo the run"),
       },
     },
     async ({ instance, execution_id, confirm }) => {
-      if (confirm !== execution_id) return failure(["Error (rollback_script_execution): confirm must repeat execution_id exactly. Nothing was sent."]);
+      const started = Date.now();
       try {
-        const result = await withConnectionRetry(
+        const out = await withConnectionRetry(
           instance,
           async (sn) => {
             const manager = new ScriptRollbackManager(sn);
-            // Under the 60-second request timeout many MCP clients use, so an unfinished rollback is reported, not lost.
-            return manager.runRollback(await manager.previewRollback(execution_id), { timeoutMs: 45_000 });
+            const plan = await manager.previewRollback(execution_id);
+            const token = rollbackToken(sn, plan);
+            if (confirm !== token) return { host: hostOf(sn), plan, token };
+            return { host: hostOf(sn), plan, token, result: await manager.runRollback(plan, { timeoutMs: changeTime(started, ROLLBACK_MS) }) };
           },
           { retry: false }
         );
-        return text(["Rolled back; read back as rolled_back.", ...planLines(result), "Records changed since by anything else were left as they are."]);
+        if (out.result) return text([`Rolled back on ${clean(out.host)}; read back as rolled_back.`, ...planLines(out.result), "Records changed since by anything else were left as they are."]);
+        const lines = [`On ${clean(out.host)}:`, ...planLines(out.plan), `${confirm ? mismatch : "Nothing was changed. "}To undo it, pass confirm: "${out.token}".`, scriptBlock(out.plan)];
+        return confirm ? failure(lines) : text(lines);
       } catch (error) {
-        const unknown = (error as { code?: unknown } | null)?.code === "NEX_ROLLBACK_OUTCOME_UNKNOWN";
-        return failure([
-          refused("rollback_script_execution", error),
-          ...(unknown ? ["OUTCOME UNKNOWN: it may have been rolled back. Do not call this again; read the record named above."] : []),
-        ]);
+        return changeFailure("rollback_script_execution", error, "read the record named above.");
       }
     }
   );

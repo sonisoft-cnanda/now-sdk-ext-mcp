@@ -691,7 +691,7 @@ Execute JavaScript on the instance via Scripts - Background. Full GlideSystem AP
 
 > **Warning**: This executes code directly on the instance. Prefer read-only operations unless modification is explicitly intended.
 
-For a script that changes records, set `record_for_rollback: true` and keep the execution id from the result. To undo it, call `preview_script_rollback`, show the user what would be reverted, and call `rollback_script_execution` when they agree. `execute_script` is not retried after a connection error: the script may have run, so check before running it again. If a result says a script may still be running, do not run it again.
+For a script that changes records, set `record_for_rollback: true` and keep the execution id from the result. To undo it, call `rollback_script_execution` without `confirm`, show the user what would be reverted and on which instance, and pass the `confirm` value it returned when they agree. `execute_script` is not retried after a connection error: the script may have run, so check before running it again. If a result says a script may still be running, do not run it again.
 
 ```
 # Count active incidents
