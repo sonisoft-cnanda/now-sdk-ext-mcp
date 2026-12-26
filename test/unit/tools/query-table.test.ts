@@ -259,7 +259,7 @@ describe('query_table tool', () => {
   })
 
   describe('output formatting', () => {
-    it('should show "No records found" when result is empty', async () => {
+    it('limits an empty result to the current page when the total is unknown', async () => {
       // withConnectionRetry uses default mock implementation
       mockGet.mockResolvedValue({
         bodyObject: { result: [] },
@@ -274,7 +274,9 @@ describe('query_table tool', () => {
 
       const text = (result.content as any[])[0].text
       expect(text).toContain('Records returned: 0')
-      expect(text).toContain('No records found matching the query.')
+      expect(text).toContain('No records returned on this page.')
+      expect(text).toContain('More: unknown.')
+      expect(text).toContain('offset 20')
     })
 
     it('should format each record as JSON', async () => {
@@ -444,6 +446,15 @@ describe('query_table tool', () => {
       expect(mockGet).not.toHaveBeenCalled()
     })
 
+    it.each([0, 1])('without a total, advances a window of %i visible records relative to its cursor', async count => {
+      const cursor = 'a'.repeat(32)
+      mockGet.mockResolvedValue(ok(count ? [{ sys_id: 'b'.repeat(32) }] : []))
+      const page = text(await callTool({ after_sys_id: cursor, offset: 20, limit: 20 }))
+      expect(page).toContain('More: unknown.')
+      expect(page).toContain(`offset 40, keeping after_sys_id ${cursor}`)
+      expect(page).not.toMatch(/More: none|last page|Every matching|No records found|call export_records/)
+    })
+
     it('without a total, a full page says that more may match', async () => {
       mockGet.mockResolvedValue(ok(rows(2)))
       expect(text(await callTool({ limit: 2 }))).toContain('More: more records may match. Call query_table again with the same arguments and offset 2.')
@@ -497,7 +508,7 @@ describe('query_table tool', () => {
       const paged = text(await callTool({ query: 'active=true', limit: 2 }))
       expect(paged).toContain('Records returned: 2 (1-2 of 57 matching)')
       expect(paged).toContain('More: 55 more match. Call query_table again with the same arguments and offset 2.')
-      mockGet.mockResolvedValue(ok([]))
+      mockGet.mockResolvedValue(ok([], { 'x-total-count': '0' }))
       expect(text(await callTool({ query: 'active=true' }))).toContain('No records found matching the query.')
     })
   })

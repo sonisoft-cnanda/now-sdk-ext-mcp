@@ -93,8 +93,7 @@ export function registerQueryTableTool(server: McpServer): void {
           .max(1000)
           .default(20)
           .describe(
-            "Records per page. Default is 20, max is 1000. The output says how many match in all and, when more " +
-            "do, the offset to pass for the next page."
+            "Records per page. Default is 20, max is 1000. Without a total, even an empty page may have more matches beyond it."
           ),
         offset: z
           .number()
@@ -238,14 +237,23 @@ export function registerQueryTableTool(server: McpServer): void {
           ? `after_sys_id ${lastId}${start > 0 ? ", without offset" : ""}`
           : `offset ${page.nextOffset ?? start + limit}`;
         const rest = total === undefined ? "more records may match" : `${total - start - limit} more match`;
-        lines.push(page.more
-          ? `More: ${rest}. Call query_table again with the same arguments and ${next}.${hasTool("export_records") ? " To read them all into a file instead, call export_records." : ""}`
-          : `More: none. ${start > 0 || after_sys_id ? "This is the last page." : "Every matching record is in this result."}`);
+        if (total === undefined && records.length < limit) {
+          // Advance by the requested window, not the visible rows. The offset is relative to the original cursor.
+          lines.push(`More: unknown. No total was returned; access rules can hide even a whole page. ` +
+            `To check the next window, call query_table with the same arguments and offset ${start + limit}` +
+            `${after_sys_id ? `, keeping after_sys_id ${after_sys_id}` : ""}. An empty page does not prove completion.`);
+        } else if (total === undefined || page.more) {
+          lines.push(`More: ${rest}. Call query_table again with the same arguments and ${next}.` +
+            (total !== undefined && hasTool("export_records") ? " To read them all into a file instead, call export_records." : ""));
+        } else {
+          lines.push(`More: none. ${start > 0 || after_sys_id ? "This is the last page." : hidden ? "This window covers all matches." : "Every matching record is in this result."}`);
+        }
         for (const line of new Set(notChecked)) lines.push(`Not checked: ${line}`);
 
         if (records.length === 0) {
           lines.push("");
-          lines.push(total ? `No records on this page; the query matches ${total} in all.` : "No records found matching the query.");
+          lines.push(total === undefined ? "No records returned on this page." :
+            total ? `No records on this page; the query matches ${total} in all.` : "No records found matching the query.");
         } else {
           records.forEach((record, index) => {
             lines.push("");

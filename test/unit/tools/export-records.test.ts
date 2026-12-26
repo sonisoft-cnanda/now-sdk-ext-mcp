@@ -22,6 +22,7 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   queryFieldReader: () => (table: string) => schemaRead(table),
   recordFileFormat: realCore.recordFileFormat,
   RecordFileError: realCore.RecordFileError,
+  RecordPageError: realCore.RecordPageError,
 }));
 jest.unstable_mockModule('../../../src/common/connection.js', () => ({ withConnectionRetry: retry }));
 const { registerExportRecordsTool } = await import('../../../src/tools/export-records.js');
@@ -98,6 +99,26 @@ describe('export_records', () => {
     expect(text(await call({ file: path.join(dir, 'c.json'), max_records: 100 }))).toContain('and another file.');
     await call({ file: path.join(dir, 'd.jsonl'), after_sys_id: 'c'.repeat(32) });
     expect(exportRecords.mock.calls[3][1]).toMatchObject({ afterSysId: 'c'.repeat(32) });
+  });
+
+  it('reports a missing total before the failed page and preserves the starting cursor for inspection', async () => {
+    const cursor = 'a'.repeat(32);
+    exportRecords.mockRejectedValueOnce(new realCore.RecordPageError('No total. The file holds the 2 records read before that.'));
+    const result = await call({ file: path.join(dir, 'partial.jsonl'), after_sys_id: cursor });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('holds the 2 records read before that. Export incomplete.');
+    expect(text(result)).toContain(`offset 0 and after_sys_id ${cursor}`);
+    expect(text(result)).toContain('Advance offset by limit');
+    expect(exportRecords).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([0, 1])('does not certify an uncounted export of %i rows even if core returns more false', async read => {
+    const file = path.join(dir, 'unknown.jsonl');
+    exportRecords.mockResolvedValueOnce({ file, format: 'jsonl', written: read, read, pages: 1, repeated: 0, more: false, bySysId: true, preview: [] });
+    const output = text(await call({ file }));
+    expect(output).toContain('More: unknown.');
+    expect(output).toContain('query_table');
+    expect(output).not.toMatch(/More: none|Every matching/);
   });
 
   it('is tried again on a stale connection only while nothing was written', async () => {

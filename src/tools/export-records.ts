@@ -8,7 +8,10 @@ import {
   isPolicyRefusal,
   queryFieldReader,
   recordFileFormat,
-  RecordFileError, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
+  RecordFileError,
+  RecordPageError,
+  type ServiceNowInstance,
+} from "@sonisoft/now-sdk-ext-core";
 import fs from "node:fs";
 import { access, constants, lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -32,7 +35,8 @@ export function registerExportRecordsTool(server: McpServer): void {
         "Read every record a query matches and write them to a file on the machine this server runs on, a page " +
         "at a time, instead of returning them. Returns how many were written of how many match, the file's full " +
         "path, its format and the first three records; read the file in parts (head, grep, jq) rather than all " +
-        "at once. Use it when query_table says more records match than you want in one result.\n\n" +
+        "at once. Use it when query_table says more records match than you want in one result. If the instance " +
+        "omits the total, the export stops before that page; use query_table to inspect individual windows.\n\n" +
         "The file is an absolute path ending in .jsonl (one record per line), .json (one array) or .csv (one " +
         "header line; a reference is its stored sys_id), in an existing writable directory, and inside the " +
         "server's NEX_EXPORT_DIR when that is set. An existing file is never overwritten. append adds to an " +
@@ -75,6 +79,11 @@ export function registerExportRecordsTool(server: McpServer): void {
       },
     },
     async ({ instance, table, query, fields, file, append, display_value, page_size, max_records, after_sys_id, validate }) => {
+      // Start inspection at the original cursor: a failed page was not delivered, and earlier pages may be in the file.
+      const inspect = () => hasTool("query_table")
+        ? ` Inspect from the start with query_table using the same filter, offset 0${after_sys_id ? ` and after_sys_id ${after_sys_id}` : ""}. ` +
+          "Advance offset by limit, not by the rows returned. An empty page does not prove completion."
+        : "";
       try {
         // Before anything is read: where the records may go.
         const target = await checkExportFile(file, append);
@@ -131,8 +140,10 @@ export function registerExportRecordsTool(server: McpServer): void {
         const lines = [
           `Wrote ${result.written} record${result.written === 1 ? "" : "s"}${of} to ${result.file}`,
           `Format: ${describeRecordFileFormat(result.format)}. Pages read: ${result.pages}.${fields ? ` Fields: ${fieldList(fields).join(", ")}.` : ""}`,
-          result.more
-            ? `More: ${result.total === undefined ? "more records may match" : `${Math.max(result.total - result.read, 0)} more match`}. ` +
+          result.total === undefined
+            ? `More: unknown. No total was returned; the file may be incomplete.${inspect()}`
+            : result.more
+            ? `More: ${Math.max(result.total - result.read, 0)} more match. ` +
               (max_records !== undefined && result.read >= max_records ? `Stopped at max_records ${max_records}. ` : "") +
               (result.next && "afterSysId" in result.next
                 ? `For the rest, call export_records again with after_sys_id ${result.next.afterSysId} and another file${canAppend(result.format) ? ", or this file with append" : ""}.`
@@ -151,7 +162,8 @@ export function registerExportRecordsTool(server: McpServer): void {
         return { content: [{ type: "text" as const, text: lines.join("\n") }] };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const advice = error instanceof RecordFileError && error.suggestions.length && error.code !== "exists" ? ` ${error.suggestions.join(" ")}` : "";
+        const advice = error instanceof RecordPageError ? ` Export incomplete.${inspect()}` :
+          error instanceof RecordFileError && error.suggestions.length && error.code !== "exists" ? ` ${error.suggestions.join(" ")}` : "";
         return { content: [{ type: "text" as const, text: `Error exporting records: ${message}${advice}` }], isError: true };
       }
     }
