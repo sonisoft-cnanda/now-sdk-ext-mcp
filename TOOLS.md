@@ -3584,11 +3584,11 @@ No changes were made. Set confirm=true to execute the update.
 
 | Tool | Does | Needs |
 |------|------|-------|
-| `check_access` | What a `user` may do with a `table`, `record` or `field`: the rules that have to pass, business rules that filter rows, and an optional logged read (`read_as_user: true`, default false). Returns text and structured content. `with_role` evaluates a role by itself. | execute; write for the read as the user; admin role, Access Analyzer application |
-| `run_access_analysis` | Evaluate a `user` on a `table` and `record`, optionally a `field` and `operations`. Never saves or impersonates. | execute, admin role, Access Analyzer |
+| `check_access` | What a `user` may do with a `table`, `record` or `field`: the rules that have to pass, business rules that filter rows, and an optional logged read (`read_as_user: true`, default false). Returns text and structured content. `with_role` evaluates a role by itself. | execute and write for every call; admin role, Access Analyzer application |
+| `run_access_analysis` | Evaluate a `user` on a `table`, optionally a `record` and `field`. Choose `operations` or use `with_role` to also evaluate a role by itself. Never saves or impersonates. | execute, admin role, Access Analyzer |
 | `list_access_analyses` | Saved requests, newest first (`limit` 1–200, default 20). | read, Access Analyzer |
 | `get_access_analysis` | Saved request by `sys_id`, with historical operation results. | read, Access Analyzer |
-| `save_access_analysis` | Same inputs as `run_access_analysis`; previews without `confirm`. After approval reruns and saves to history. Never impersonates. | execute and write, admin role, Access Analyzer |
+| `save_access_analysis` | Requires a `record` and does not take `with_role`; previews without `confirm`. After approval reruns and saves to history. Never impersonates. | execute and write, admin role, Access Analyzer |
 | `list_field_access_rules` | Every access control rule that could guard `table`.`field`, and which are used. `operation`, `all`. | read |
 | `list_user_roles` | The roles of a `user` and how each is held; with `role`, every way to it. | read, `user_admin` or admin role |
 | `list_role_holders` | Who has a `role`. `direct_only`, `limit`. | read |
@@ -3601,7 +3601,9 @@ No changes were made. Set confirm=true to execute the update.
 
 `save_access_analysis`, `change_role` and `unlock_user` are in admin and full only. Show the plan and instance to the user before passing the returned `confirm` for the same request. These writes are not retried. If a save cannot be verified, inspect `list_access_analyses` rather than repeating it. If Access Analyzer is unavailable the tools show App Manager and manual checks; these are not a verdict.
 
-The opt-in read as the user happens on a separate session that can only read and is ended at once. No tool lets the model act as another user. When the policy does not allow `write`, `check_access` leaves that read out and says so.
+The opt-in read as the user happens on a separate session that can only read and is ended at once. No tool lets the model act as another user. Because `check_access` can impersonate, it is in admin and full only and requires `execute` and `write` even when `read_as_user` is false. Prefer `run_access_analysis` for non-impersonating checks, including in the readonly package (`execute` still required).
+
+After `OUTCOME UNKNOWN`, inspect `list_user_roles` or `list_role_holders` for a role change, or `check_user_sign_in` for an unlock, before considering another attempt. For partial role changes, never repeat the batch. Review failed recipients separately.
 
 ## Customizations and upgrades
 

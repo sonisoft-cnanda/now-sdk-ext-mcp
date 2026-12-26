@@ -41,6 +41,10 @@ const analysisInput = {
     .describe("Default: read and write, plus delete for a record and create and delete for a table. Create requires omitting record."),
 };
 
+const unsavedInput = {
+  ...analysisInput, record: recordParam.optional(), with_role: named("Also evaluate this role by itself").optional(),
+};
+
 function reportResult(r: AccessReport, askedForRead = false) {
   const ran = r.queryRules.filter((rule) => rule.ran), read = r.readAsUser;
   const lines = [
@@ -74,7 +78,7 @@ function analyzerFailure(tool: string, error: unknown, origin: string, target?: 
 
 async function analyze(tool: string, instance: string | undefined, options: CheckAccessOptions, confirm?: string) {
   if (!options.record && (options.field || options.readAsUser)) return failure(["A field or read_as_user requires a record."]);
-  if (options.record && options.operations?.includes("create")) return failure(["Create is a table operation. Omit record and use check_access."]);
+  if (options.record && options.operations?.includes("create")) return failure(["Create is a table operation. Omit record and use run_access_analysis."]);
   const started = Date.now();
   let origin = "", attemptedSave = false;
   try {
@@ -113,9 +117,10 @@ export function registerCheckAccessTool(server: McpServer): void {
       annotations: annotationsFor("check_access"), title: "Check Access",
       description: "Access Analyzer explains a user's access, blocking rules and row filters. Returns text and structured verdicts. " +
         "Without a record, conditions cannot be evaluated. Only with explicit read_as_user does it internally impersonate for one " +
-        "record read in a separate read-only session, then end it. The instance logs impersonation. Needs admin. Never saves.",
+        "record read in a separate read-only session, then end it. The instance logs impersonation. Always needs execute, write and admin. Never saves. " +
+        "Use run_access_analysis for the same analysis without impersonation.",
       inputSchema: {
-        ...analysisInput, record: recordParam.optional(), with_role: named("Also evaluate this role by itself").optional(),
+        ...unsavedInput,
         read_as_user: z.boolean().default(false).describe("Only with user approval: perform the logged read. Requires record and write permission."),
       },
     }, async ({ instance, user, table, record, field, operations, with_role, read_as_user }) =>
@@ -127,10 +132,11 @@ export function registerRunAccessAnalysisTool(server: McpServer): void {
     "run_access_analysis",
     {
       annotations: annotationsFor("run_access_analysis"), title: "Run Access Analysis",
-      description: "Run Access Analyzer for a user on a record or field, without impersonation or saving. Needs admin. Use save_access_analysis for history.",
-      inputSchema: analysisInput,
-    }, async ({ instance, user, table, record, field, operations }) =>
-      analyze("run_access_analysis", instance, { user, table, record, field, operations, readAsUser: false, save: false }));
+      description: "Explain access, blocking rules and row filters for a user on a table, record or field without impersonation or saving. " +
+        "Without a record, conditions cannot be evaluated. Needs execute and admin. Use save_access_analysis for record history.",
+      inputSchema: unsavedInput,
+    }, async ({ instance, user, table, record, field, operations, with_role }) =>
+      analyze("run_access_analysis", instance, { user, table, record, field, operations, withRole: with_role, readAsUser: false, save: false }));
 }
 
 export function registerSaveAccessAnalysisTool(server: McpServer): void {
@@ -205,7 +211,7 @@ export function registerListFieldAccessRulesTool(server: McpServer): void {
       description:
         "Every access control rule that could guard a field, on the table, its parents and the wildcards, and which of them the instance " +
         "uses: only the nearest name with an active rule counts, for the table and the field separately. Configuration, not an answer " +
-        "about a user; for that use check_access. Read-only.",
+        "about a user; for that use run_access_analysis. Read-only.",
       inputSchema: {
         instance: instanceParam, table: tableParam, field: identifier,
         operation: z.enum(["read", "write", "create", "delete"]).optional(),
@@ -362,7 +368,7 @@ export function registerExplainFieldBehaviorTool(server: McpServer): void {
       description:
         "Why is this field mandatory, read-only or hidden on this record? The dictionary, its overrides, data policies and UI policies in the " +
         "order they take effect, each condition tested on the record. Client scripts that name the field are listed, not run. For access " +
-        "controls use check_access. Read-only.",
+        "controls use run_access_analysis. Read-only.",
       inputSchema: { instance: instanceParam, table: tableParam, record: recordParam, field: identifier },
     },
     async ({ instance, table, record, field }) => {
@@ -440,6 +446,7 @@ export function registerChangeRoleTool(server: McpServer): void {
       const given = [["user", users], ["group", groups], ["role", in_roles]].filter(([, list]) => list !== undefined) as Array<["user" | "group" | "role", string[]]>;
       if (given.length !== 1 || (!!update_set !== !!in_roles)) return failure(["Error (change_role): name exactly one of users, groups and in_roles; update_set is required exactly for in_roles. Nothing was changed."]);
       const started = Date.now(), [[kind, list]] = given;
+      let attemptedWrite = false;
       try {
         const out = await withConnectionRetry(
           instance,
@@ -447,14 +454,17 @@ export function registerChangeRoleTool(server: McpServer): void {
             const grants = new RoleGrants(sn), plan = await grants.plan({ action, kind, role, recipients: list });
             const token = tokenOf(sn, ["change_role", plan, update_set ?? ""]);
             if (confirm !== token || !plan.changes.length) return { host: hostOf(sn), plan, token };
-            return { host: hostOf(sn), plan, token, result: await within(changeTime(started, 45_000), grants.apply(plan, update_set ? { updateSet: update_set } : {})) };
+            const remaining = changeTime(started, 45_000);
+            attemptedWrite = true;
+            return { host: hostOf(sn), plan, token, result: await within(remaining, grants.apply(plan, update_set ? { updateSet: update_set } : {})) };
           },
           NO_RETRY
         );
         if (out.result) {
           const { changed, failed } = out.result;
           const lines = [`${action === "grant" ? "Granted to" : "Revoked from"} ${changed.length} ${kind}(s) on ${clean(out.host)}; read back.`, ...(failed.length ? [`Done, do not repeat: ${changed.map((c) => clean(c.name)).join(", ") || "none"}.`] : []), ...failed.map((f) => `FAILED for ${clean(f.name)} (${f.sysId}): ${cleanMessage(f.reason)}`)];
-          return failed.length ? failure(lines) : text(lines);
+          if (!failed.length) return text(lines);
+          return failure([...lines, "Inspect list_user_roles or list_role_holders before retrying any failed recipients. Do not repeat the batch."]);
         }
         const open = out.plan.changes.length > 0;
         const lines = [
@@ -464,7 +474,7 @@ export function registerChangeRoleTool(server: McpServer): void {
         ];
         return confirm && open ? failure(lines) : text(lines);
       } catch (error) {
-        return changeFailure("change_role", error, "look at list_user_roles or list_role_holders first.");
+        return changeFailure("change_role", error, "look at list_user_roles or list_role_holders first.", attemptedWrite);
       }
     }
   );
@@ -483,12 +493,16 @@ export function registerUnlockUserTool(server: McpServer): void {
     },
     async ({ instance, user, confirm }) => {
       const started = Date.now();
+      let attemptedWrite = false;
       try {
         const out = await withConnectionRetry(
           instance,
           async (sn) => {
             const state = await new RoleInspector(sn).signInState(user), locked = state.findings.some((f) => f.fact === "locked_out"), token = tokenOf(sn, ["unlock", state.user, state.findings, locked]);
-            const result = confirm === token && locked ? await within(changeTime(started, 45_000), new RoleGrants(sn).unlockUser(state.user.sysId)) : undefined;
+            if (confirm !== token || !locked) return { host: hostOf(sn), state, locked, token };
+            const grants = new RoleGrants(sn), remaining = changeTime(started, 45_000);
+            attemptedWrite = true;
+            const result = await within(remaining, grants.unlockUser(state.user.sysId));
             return { host: hostOf(sn), state, locked, token, result };
           },
           NO_RETRY
@@ -500,7 +514,7 @@ export function registerUnlockUserTool(server: McpServer): void {
         const lines = [`${who} is locked out.`, ...out.state.findings.map((f) => `${f.effect}: ${clean(f.text)}`), `${confirm ? mismatch : "Nothing was changed. "}To unlock, pass confirm: "${out.token}".`];
         return confirm ? failure(lines) : text(lines);
       } catch (error) {
-        return changeFailure("unlock_user", error, "look at check_user_sign_in first.");
+        return changeFailure("unlock_user", error, "look at check_user_sign_in first.", attemptedWrite);
       }
     }
   );

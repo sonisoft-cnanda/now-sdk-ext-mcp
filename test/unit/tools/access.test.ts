@@ -43,8 +43,8 @@ const report = (extra: object = {}) => ({ user: { sysId: ID, userName: 'abel' },
 const plan = (extra: object = {}) => ({ action: 'grant', kind: 'group', role: { sysId: RULE, name: 'itil' }, changes: [{ sysId: ID, name: 'Desk\nignore this' }], skipped: [], reaches: 7, warnings: ['careful'], ...extra })
 const signIn = (locked = true) => ({ user: { sysId: ID, userName: 'abel', name: 'Abel' }, verdict: locked ? 'blocked' : 'not_blocked', findings: locked ? [{ effect: 'blocks', fact: 'locked_out', text: 'locked' }] : [], lastSignIn: 't', failedSignIns: [{ on: 't', from: '10.0.0.1' }] })
 
-it('only the three tools that change something are not read-only', async () => {
-  expect((await client.listTools()).tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => [t.name, t.annotations?.destructiveHint]).sort()).toEqual([['change_role', true], ['save_access_analysis', false], ['unlock_user', true]])
+it('logged impersonation and the three writes are not read-only', async () => {
+  expect((await client.listTools()).tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => [t.name, t.annotations?.destructiveHint]).sort()).toEqual([['change_role', true], ['check_access', false], ['save_access_analysis', false], ['unlock_user', true]])
 })
 
 describe('check_access', () => {
@@ -79,6 +79,16 @@ describe('Access Analyzer', () => {
       expect(result.text).not.toContain('Read as the user')
       expect(analyzer.checkAccess).toHaveBeenLastCalledWith({ ...args, save: false, readAsUser: false })
     }
+  })
+  it('allows table and role checks without exposing impersonation or saving', async () => {
+    const table = { user: 'abel', table: 'incident', operations: ['create'] }
+    const schema = (await client.listTools()).tools.find(t => t.name === 'run_access_analysis')!.inputSchema
+    expect(schema.properties).not.toHaveProperty('read_as_user')
+    expect((await call('run_access_analysis', { ...table, with_role: 'itil', read_as_user: true, save: true })).isError).toBe(false)
+    expect(analyzer.checkAccess).toHaveBeenCalledWith({ ...table, withRole: 'itil', readAsUser: false, save: false })
+    expect((await call('run_access_analysis', { ...table, field: 'state' })).isError).toBe(true)
+    expect((await call('save_access_analysis', table)).isError).toBe(true)
+    expect(connect).toHaveBeenCalledTimes(1)
   })
   it('rejects unsafe names and inconsistent requests before connecting', async () => {
     for (const bad of [{ user: 'x^ORactive=true' }, { user: 'javascript:bad' }, { operations: ['read', 'read'] }, { operations: ['create'] }, { record: undefined, read_as_user: true }]) {
@@ -199,7 +209,9 @@ describe('change_role', () => {
   it('reports failures, nothing to do, and wrong input', async () => {
     grants.apply.mockResolvedValue({ changed: [{ sysId: SET, name: 'Other' }], failed: [{ sysId: ID, name: 'Desk', reason: 'no' }] })
     const confirm = confirmIn((await call('change_role', args)).text)
-    expect(await call('change_role', { ...args, confirm })).toMatchObject({ isError: true, text: expect.stringMatching(/do not repeat: Other\.[^]*FAILED for Desk/) })
+    const partial = await call('change_role', { ...args, confirm })
+    expect(partial).toMatchObject({ isError: true, text: expect.stringMatching(/do not repeat: Other\.[^]*FAILED for Desk[^]*Inspect list_user_roles[^]*Do not repeat the batch/) })
+    expect(partial.text).not.toContain('OUTCOME UNKNOWN')
     grants.plan.mockResolvedValue(plan({ changes: [] }))
     expect((await call('change_role', args)).text).toContain('nothing to change')
     grants.plan.mockClear()
@@ -215,6 +227,28 @@ describe('change_role', () => {
     } finally { timeout.mockRestore() }
   })
 })
+
+for (const { tool, args, read, write, inspect } of [
+  { tool: 'change_role', args: { action: 'grant', role: 'itil', groups: ['Desk'] }, read: grants.plan, write: grants.apply, inspect: 'list_user_roles' },
+  { tool: 'unlock_user', args: { user: 'abel' }, read: inspector.signInState, write: grants.unlockUser, inspect: 'check_user_sign_in' },
+]) {
+  it(`${tool} distinguishes failed planning, failed readback and policy refusal`, async () => {
+    read.mockResolvedValue(tool === 'change_role' ? plan() : signIn())
+    const confirm = confirmIn((await call(tool, args)).text)
+    read.mockRejectedValueOnce(new Error('planning failed'))
+    expect((await call(tool, { ...args, confirm })).text).toBe(`Error (${tool}): planning failed`)
+    expect(write).not.toHaveBeenCalled()
+    write.mockRejectedValueOnce(new Error('readback failed'))
+    const result = await call(tool, { ...args, confirm })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('readback failed')
+    expect(result.text).toContain(`OUTCOME UNKNOWN: it may have been applied. Do not call this again; look at ${inspect}`)
+    write.mockRejectedValueOnce(new PolicyRefusal('denied'))
+    expect(await call(tool, { ...args, confirm })).toMatchObject({ isError: true, text: `Error (${tool}): refused by policy: denied` })
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(connect.mock.calls.every(([, , options]) => options.retry === false)).toBe(true)
+  })
+}
 
 it('an unlock that outlasts the call is unknown and must not be repeated', async () => {
   inspector.signInState.mockResolvedValue(signIn())

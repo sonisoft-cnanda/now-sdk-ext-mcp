@@ -111,7 +111,6 @@ const METADATA_TOOLS = [
 
 /** They explain what users may see and do, and change nothing. */
 const ACCESS_READ_TOOLS = [
-    "check_access",
     "run_access_analysis",
     "list_access_analyses",
     "get_access_analysis",
@@ -289,6 +288,7 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             ...ACL_TOOLS,
             ...ACCESS_READ_TOOLS,
             // Who may see and do what is an administrator's decision, so only this package has it.
+            "check_access",
             "save_access_analysis",
             "change_role",
             "unlock_user",

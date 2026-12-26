@@ -118,15 +118,15 @@ All tools at a glance:
 | `list_skipped_updates` / `decide_skipped_update` | Customized files that upgrades skipped / keep or revert one |
 | `list_customizations` | Every customized file of an instance |
 | **Access** | |
-| `check_access` | What a user may do with a record or field, which rules stop them, and an optional logged read (`read_as_user` defaults to false; ask first) |
-| `run_access_analysis` / `save_access_analysis` | Analyze a record without impersonation / persist it only after showing the preview and getting approval for `confirm` |
+| `check_access` | Optional logged impersonation for one record read (`read_as_user` defaults to false; ask first). Always requires execute and write; admin and full packages only |
+| `run_access_analysis` / `save_access_analysis` | Analyze a table, record or field without impersonation (`execute`; optional `with_role`) / save a record analysis without `with_role` only after approval of the preview (`confirm`) |
 | `list_access_analyses` / `get_access_analysis` | Browse history / inspect by `sys_id`. Check history instead of repeating an uncertain save |
 | `list_field_access_rules` | Every rule that could guard a field, and which ones are used |
 | `list_user_roles` / `list_role_holders` | How a user comes by each role / who has a role |
-| `check_user_sign_in` / `unlock_user` | What blocks a sign-in / unlock |
+| `check_user_sign_in` / `unlock_user` | What blocks a sign-in / unlock. Inspect sign-in state after an uncertain unlock |
 | `check_visibility` | Whether a user sees a catalog item, article or knowledge base |
 | `explain_field_behavior` / `check_write_fields` | Why a field is mandatory, read-only or hidden / names a write would drop |
-| `change_role` | Grant or revoke a role for users, groups or other roles (`in_roles` requires `update_set`). Preview and obtain approval before `confirm` |
+| `change_role` | Grant or revoke a role for users, groups or other roles (`in_roles` requires `update_set`). Preview and obtain approval before `confirm`. Inspect roles after uncertain or partial changes; never repeat a batch |
 | `inspect_update_set` | Inspect update set contents grouped by type |
 | `clone_update_set` | Clone an update set (lossy: drops application, action, table; not for promotion) |
 | `move_update_set_records` | Move records between update sets (unverified; prefer `move_update_set_capture`) |

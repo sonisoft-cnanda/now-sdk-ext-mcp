@@ -49,9 +49,8 @@ describe('tool annotation coverage', () => {
   })
 
   it('keeps analyzer execution separate from reading history and saving', () => {
-    for (const name of ['check_access', 'run_access_analysis']) {
-      expect(TOOL_ANNOTATIONS[name]).toMatchObject({ readOnlyHint: true, verbs: ['execute'] })
-    }
+    expect(TOOL_ANNOTATIONS.run_access_analysis).toMatchObject({ readOnlyHint: true, verbs: ['execute'] })
+    expect(TOOL_ANNOTATIONS.check_access).toMatchObject({ readOnlyHint: false, idempotentHint: false, verbs: ['execute', 'write'] })
     for (const name of ['list_access_analyses', 'get_access_analysis']) {
       expect(TOOL_ANNOTATIONS[name]).toMatchObject({ readOnlyHint: true, verbs: [] })
     }
