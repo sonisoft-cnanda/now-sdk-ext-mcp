@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CatalogManager } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage, nextPage } from "../common/more-line.js";
 
 /**
  * Instance parameter description shared across catalog tools.
@@ -63,9 +64,11 @@ export function registerListCatalogItemsTool(server: McpServer): void {
           });
         });
 
+        // Core returns no total, so only a full page says more may match.
+        const more = moreFromPage(results.length, limit, nextPage("list_catalog_items", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
-            content: [{ type: "text" as const, text: "No catalog items found." }],
+            content: [{ type: "text" as const, text: `No catalog items found.\n${more}` }],
           };
         }
 
@@ -78,7 +81,7 @@ export function registerListCatalogItemsTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Found ${results.length} catalog item(s):\n\n${lines.join("\n")}`,
+              text: `Found ${results.length} catalog item(s):\n\n${lines.join("\n")}\n\n${more}`,
             },
           ],
         };
@@ -205,9 +208,11 @@ export function registerListCatalogCategoriesTool(server: McpServer): void {
           });
         });
 
+        // Core returns no total, so only a full page says more may match.
+        const more = moreFromPage(results.length, limit, nextPage("list_catalog_categories", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
-            content: [{ type: "text" as const, text: "No catalog categories found." }],
+            content: [{ type: "text" as const, text: `No catalog categories found.\n${more}` }],
           };
         }
 
@@ -220,7 +225,7 @@ export function registerListCatalogCategoriesTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Found ${results.length} catalog category(ies):\n\n${lines.join("\n")}`,
+              text: `Found ${results.length} catalog category(ies):\n\n${lines.join("\n")}\n\n${more}`,
             },
           ],
         };

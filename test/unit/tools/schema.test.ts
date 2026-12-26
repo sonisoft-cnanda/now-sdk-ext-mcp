@@ -10,6 +10,7 @@ const explainField = jest.fn<(table: string, field: string) => Promise<Record<st
 const retry = jest.fn<(alias: string | undefined, operation: (instance: ServiceNowInstance) => Promise<unknown>) => Promise<unknown>>();
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   EffectiveSchema: jest.fn().mockImplementation(() => ({ read })),
+  isPolicyRefusal: () => false,
   isTableReadError: (value: unknown) => (value as { name?: string } | undefined)?.name === 'TableReadError',
   SchemaDiscovery: jest.fn().mockImplementation(() => ({ discoverTableSchema, explainField })),
 }));
@@ -114,6 +115,25 @@ describe('explain_field through MCP', () => {
     expect(result.isError).toBeFalsy();
     expect(text(result)).toContain('Reference Table: sys_user');
     expect(text(result)).not.toContain('Defined On');
+  });
+
+  it('says what could not be read, and how to read a choice list too long to print', async () => {
+    const partial = schema();
+    partial.columns[1].choices = { allowsNone: true, count: 5001, kind: 'dropdown', table: 'incident' };
+    partial.warnings = [{ code: 'request_failed', message: 'sys_dictionary_override could not be read.', sourceTable: 'sys_dictionary_override' }];
+    read.mockResolvedValue(partial);
+    explainField.mockRejectedValue(new Error('HTTP 403'));
+    const output = text(await client.callTool({ name: 'explain_field', arguments: { table: 'incident', field: 'state' } }));
+    expect(output).toContain('Incomplete: sys_dictionary_override could not be read.');
+    expect(output).toContain('Incomplete: The comments and the help text of the column could not be read.');
+    expect(output).toContain('Choices: 5001, too many to list here. Read them with query_table {table: "sys_choice", query: "name=incident^element=state^inactive!=true"');
+  });
+
+  it('does not say that a column is absent when the dictionary was not read to the end', async () => {
+    read.mockResolvedValue({ ...schema(), warnings: [{ code: 'truncated', message: 'The column list is incomplete.', sourceTable: 'sys_dictionary' }] });
+    const result = await client.callTool({ name: 'explain_field', arguments: { table: 'incident', field: 'u_far' } });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('that could be read, but not all of them could: The column list is incomplete.');
   });
 
   it('names similar columns and the tool that lists them when the column does not exist', async () => {

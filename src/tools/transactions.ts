@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ClusterTransactionManager, isPolicyRefusal } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage } from "../common/more-line.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { instanceParam } from "./working-set.js";
 
@@ -76,14 +77,16 @@ export function registerListTransactionsTool(server: McpServer): void {
             signal: extra.signal,
           })
         );
-        if (rows.length === 0) return text(["0 active transactions"]);
+        // Core returns no total and takes no offset, so only a full page says more may match.
+        const more = moreFromPage(rows.length, limit ?? 200, "Narrow the query (e.g. ageGREATERTHAN60000) or raise limit (max 1000).").line;
+        if (rows.length === 0) return text(["0 active transactions", more]);
         const lines = rows.map(
           (t) =>
             `- ${clean(t.sys_id)} on ${clean(t.node_id)}: ${clean(t.user)}, age ${clean(t.age)}, ${clean(t.type)}, ${clean(t.state)}, ` +
             `${clean(t.foreground) === "true" ? "foreground" : "background"}, ${clean(t.query_count)} queries: ` +
             cleanMessage(urlWithoutValues(t.url ?? "")).slice(0, 200)
         );
-        return text([`${rows.length} active transaction(s)`, dataBlock(lines.join("\n"), "Transactions", "a narrower query or a lower limit")]);
+        return text([`${rows.length} active transaction(s)`, dataBlock(lines.join("\n"), "Transactions", "a narrower query or a lower limit"), more]);
       } catch (error) {
         return failure([errorLine("list_transactions", error)]);
       }

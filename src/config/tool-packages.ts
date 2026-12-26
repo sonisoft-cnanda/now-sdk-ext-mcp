@@ -260,6 +260,14 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "scripting. Deliberately includes execute_script — an admin package " +
             "without it is not an admin package.",
         tools: [
+            "lookup_table",
+            "lookup_columns",
+            "lookup_app",
+            "explain_field",
+            "get_current_update_set",
+            "discover_table_schema",
+            "discover_table_behavior",
+            "get_behavior_details",
             // Where the session is, and what is configured on a table, before changing either.
             "describe_instance",
             "describe_table",
@@ -317,6 +325,11 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "workflows (including authoring and publishing flows, running and testing them, " +
             "and sending flow messages, which need execute), and the app repo.",
         tools: [
+            "lookup_app",
+            "list_company_apps",
+            "list_scoped_apps",
+            "list_record_versions",
+            "get_flow_execution_details",
             // The current application and update set, before anything is captured.
             "describe_instance",
             "find_task",
@@ -392,6 +405,9 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             ...FLOW_DEBUG_TOOLS,
             ...FLOW_AUTHORING_TOOLS,
             ...FLOW_ACTION_DESIGN_TOOLS,
+            "lookup_columns",
+            "explain_field",
+            "get_current_update_set",
             // Porting a legacy workflow to Flow Designer starts from reading and planning it.
             ...WORKFLOW_READ_TOOLS,
             "query_table",

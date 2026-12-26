@@ -10,6 +10,7 @@ import {
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage, nextPage } from "../common/more-line.js";
 
 /**
  * Registers the get_app_details tool on the MCP server.
@@ -270,9 +271,15 @@ export function registerSearchStoreAppsTool(server: McpServer): void {
           .max(200)
           .default(50)
           .describe("Maximum number of results to return. Default 50."),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .default(0)
+          .describe("Skip this many results: the page to read. Pass the offset the previous page names under 'More:'."),
       },
     },
-    async ({ instance, tab_context, search_key, limit }) => {
+    async ({ instance, tab_context, search_key, limit, offset }) => {
       try {
         const apps = await withConnectionRetry(
           instance,
@@ -282,6 +289,7 @@ export function registerSearchStoreAppsTool(server: McpServer): void {
               tabContext: tab_context as APP_TAB_CONTEXT,
               searchKey: search_key,
               limit,
+              offset,
             });
           }
         );
@@ -290,6 +298,8 @@ export function registerSearchStoreAppsTool(server: McpServer): void {
         lines.push(`=== Store Applications (${tab_context}) ===`);
         if (search_key) lines.push(`Search: "${search_key}"`);
         lines.push(`Found: ${apps.length} application(s)`);
+        // Core drops the total the Store response carries, so only a full page says more may match.
+        lines.push(moreFromPage(apps.length, limit, nextPage("search_store_apps", offset + limit), offset + limit).line);
 
         for (let i = 0; i < apps.length; i++) {
           const app = apps[i];

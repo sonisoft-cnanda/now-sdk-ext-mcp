@@ -586,3 +586,31 @@ describe('article state tools', () => {
     expect((await call('publish_kb_article', { sys_id: ART })).text).toContain('read it with get_kb_article before trying again')
   })
 })
+
+// ============================================================
+// Whether more match: core returns no total, so only a full page says more may match
+// ============================================================
+
+describe('knowledge lists say whether more may match', () => {
+  const textOf = (result: any) => (result.content as any[])[0].text as string
+  const cases = [
+    { tool: 'list_knowledge_bases', register: registerListKnowledgeBasesTool, mock: mockListKnowledgeBases, row: (i: number) => ({ sys_id: `kb${i}`, title: `KB ${i}`, active: 'true' }), empty: 'No knowledge bases found.' },
+    { tool: 'list_kb_categories', register: registerListKbCategoriesTool, mock: mockListCategories, row: (i: number) => ({ sys_id: `c${i}`, label: `Cat ${i}`, active: 'true' }), empty: 'No categories found.' },
+    { tool: 'list_kb_articles', register: registerListKbArticlesTool, mock: mockListArticles, row: (i: number) => ({ sys_id: `a${i}`, number: `KB00${i}`, short_description: 'x', workflow_state: 'published' }), empty: 'No articles found.' },
+  ]
+
+  for (const { tool, register, mock, row, empty } of cases) {
+    it(`${tool}: a full page names the next offset; a short or empty page says none`, async () => {
+      const { server, client } = await setupTool(register)
+      try {
+        mock.mockResolvedValue(Array.from({ length: 3 }, (_unused, i) => row(i)))
+        expect(textOf(await client.callTool({ name: tool, arguments: { limit: 3, offset: 6 } })))
+          .toMatch(new RegExp(`\\n\\nMore: more may match \\(the result reached limit 3\\)\\. Call ${tool} again with the same arguments and offset 9\\.$`))
+        mock.mockResolvedValue([row(0)])
+        expect(textOf(await client.callTool({ name: tool, arguments: { limit: 3, offset: 9 } }))).toMatch(/\n\nMore: none seen [^\n]*$/)
+        mock.mockResolvedValue([])
+        expect(textOf(await client.callTool({ name: tool, arguments: { offset: 9 } }))).toBe(`${empty}\nMore: none seen (no count available; records this user may not read are left out unsaid).`)
+      } finally { await client.close(); await server.close() }
+    })
+  }
+})

@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TaskOperations } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { hasTool } from "../common/session-tools.js";
 import { annotationsFor } from "../common/annotations.js";
 
 /**
@@ -211,7 +212,8 @@ export function registerResolveIncidentTool(server: McpServer): void {
           .optional()
           .describe(
             "A resolution code THIS instance offers for incident.close_code: its value or its label. The codes " +
-              "differ between releases, so read them first with explain_field {table: \"incident\", field: \"close_code\"}. " +
+              "differ between releases, so read them first" +
+              (hasTool("explain_field") ? ' with explain_field {table: "incident", field: "close_code"}. ' : ' on the incident form. ') +
               "A code the instance does not offer is refused before anything is written, with the valid ones named: " +
               "the platform would otherwise save a different code in its place and report success."
           ),
@@ -287,7 +289,8 @@ export function registerCloseIncidentTool(server: McpServer): void {
           .optional()
           .describe(
             "A resolution code THIS instance offers for incident.close_code: its value or its label. The codes " +
-              "differ between releases, so read them first with explain_field {table: \"incident\", field: \"close_code\"}. " +
+              "differ between releases, so read them first" +
+              (hasTool("explain_field") ? ' with explain_field {table: "incident", field: "close_code"}. ' : ' on the incident form. ') +
               "A code the instance does not offer is refused before anything is written, with the valid ones named: " +
               "the platform would otherwise save a different code in its place and report success."
           ),

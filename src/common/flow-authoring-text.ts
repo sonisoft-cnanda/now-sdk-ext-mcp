@@ -26,7 +26,7 @@ export const RECORD_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 
 const updateSetText =
   "Refused before anything is written when it is not your current update set (get_current_update_set shows it). " +
-  "This tool never switches the update set: select one first with set_current_update_set.";
+  "This tool never switches the update set: select one first in the update set picker.";
 
 /** For the writes whose capture matters most (create, update, publish): the caller names the set it expects. */
 export const updateSetRequiredParam = z
@@ -36,7 +36,7 @@ export const updateSetRequiredParam = z
 
 export const OPTIONAL_UPDATE_SET =
   "update_set is an optional preflight check: a mismatch with your current set stops the write. " +
-  "If omitted, no expected ID is checked before writing. Select an In progress set first (set_current_update_set); this tool never switches it.";
+  "If omitted, no expected ID is checked before writing. Select an In progress set first; this tool never switches it.";
 
 export const updateSetParam = z
   .string()
@@ -142,11 +142,11 @@ const REMEDIATION: Record<string, string> = {
   scope_unknown: "The record names no usable application scope.",
   scope_mismatch: "The definition belongs to another application scope than the record says.",
   capture_context_refused:
-    "The update set could not be proven, so nothing was written. Select an In progress update set (create_update_set, set_current_update_set) and retry.",
-  default_update_set: "Your current update set is a Default set (or none); nothing was written. Select an In progress set with set_current_update_set, then retry.",
-  update_set_closed: "Your current update set is not In progress; nothing was written. Select an In progress set with set_current_update_set, then retry.",
+    "The update set could not be proven, so nothing was written. Select an In progress update set in the picker and retry.",
+  default_update_set: "Your current update set is a Default set (or none); nothing was written. Select an In progress set in the picker, then retry.",
+  update_set_closed: "Your current update set is not In progress; nothing was written. Select an In progress set in the picker, then retry.",
   capture_context_not_aligned:
-    "Your session's update set picker and your saved preference disagree; nothing was written. Set the set again with set_current_update_set, then retry.",
+    "Your session's update set picker and your saved preference disagree; nothing was written. Set the set again in the picker, then retry.",
   evidence_unavailable: "A read needed before the write failed. Nothing was written; retry once.",
   lock_refused:
     "The edit lock could not be acquired, so the flow was not changed: an edit session exists (another user, or your own open " +

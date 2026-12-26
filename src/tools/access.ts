@@ -7,6 +7,7 @@ import {
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { hasTool } from "../common/session-tools.js";
 import { changeFailure, changeTime, confirmParam, failure, hostOf, mismatch, refused, tokenOf, within } from "../common/plan-confirm.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { redactStructured } from "../common/structured-redaction.js";
@@ -133,7 +134,8 @@ export function registerRunAccessAnalysisTool(server: McpServer): void {
     {
       annotations: annotationsFor("run_access_analysis"), title: "Run Access Analysis",
       description: "Explain access, blocking rules and row filters for a user on a table, record or field without impersonation or saving. " +
-        "Without a record, conditions cannot be evaluated. Needs execute and admin. Use save_access_analysis for record history.",
+        "Without a record, conditions cannot be evaluated. Needs execute and admin." +
+        (hasTool("save_access_analysis") ? " Use save_access_analysis for record history." : ""),
       inputSchema: unsavedInput,
     }, async ({ instance, user, table, record, field, operations, with_role }) =>
       analyze("run_access_analysis", instance, { user, table, record, field, operations, withRole: with_role, readAsUser: false, save: false }));
@@ -294,7 +296,8 @@ export function registerCheckUserSignInTool(server: McpServer): void {
       title: "Check User Sign-In",
       description:
         "What stops a user from signing in, as far as the account itself says: inactive, locked out, password change due, web services only; " +
-        "and recent failed sign-ins. It knows nothing about passwords, single sign-on or network rules. Read-only; unlock_user unlocks.",
+        "and recent failed sign-ins. It knows nothing about passwords, single sign-on or network rules. Read-only." +
+        (hasTool("unlock_user") ? " Use unlock_user to unlock a locked account." : ""),
       inputSchema: { instance: instanceParam, user: userParam },
     },
     async ({ instance, user }) => {

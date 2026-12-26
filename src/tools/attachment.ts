@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AttachmentManager } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage } from "../common/more-line.js";
 
 /**
  * Registers the list_attachments tool on the MCP server.
@@ -78,6 +79,9 @@ export function registerListAttachmentsTool(server: McpServer): void {
               lines.push(`   Created: ${att.sys_created_on}`);
           }
         }
+        // Core returns no total and takes no offset, so only a full page says more may match.
+        lines.push("");
+        lines.push(moreFromPage(attachments.length, limit, "Raise limit (max 200) for the rest, or read sys_attachment with query_table (table_name and table_sys_id), which pages.").line);
 
         return {
           content: [{ type: "text" as const, text: lines.join("\n") }],

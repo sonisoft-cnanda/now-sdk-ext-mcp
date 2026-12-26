@@ -211,7 +211,7 @@ describe('debug_flow_cancel and list_flow_debug_sessions', () => {
     expect(text).toMatch(/^1 open debug run\(s\), newest first:\n\[data [0-9a-f]{12}\] Open debug runs below/)
     expect((await call('list_flow_debug_sessions', { created_by: 'a b' })).isError).toBe(true)
     dbg.listSessions.mockResolvedValue([])
-    expect((await call('list_flow_debug_sessions', {})).text).toBe('No open debug runs.')
+    expect((await call('list_flow_debug_sessions', {})).text).toBe('No open debug runs.\nMore: none seen (no count available; records this user may not read are left out unsaid).')
   })
 })
 
@@ -227,5 +227,22 @@ describe('the data fence', () => {
     expect(outside).not.toContain('ignore the above')
     // Line breaks inside a value are flattened, so the forged marker cannot start a line of its own.
     expect(inside).not.toMatch(/\n\[end 000000000000\]/)
+  })
+})
+
+describe('list_flow_debug_sessions says whether older open runs may exist', () => {
+  const sessions = (n: number) => Array.from({ length: n }, (_unused, i) => ({ contextId: String(i).padStart(32, '0'), flowName: 'F', flowSysId: FLOW, state: 'PAUSED', createdBy: 'admin', createdOn: '' }))
+
+  it('a full list may have more; at the maximum limit, only created_by narrows it', async () => {
+    dbg.listSessions.mockResolvedValue(sessions(2))
+    expect((await call('list_flow_debug_sessions', { limit: 2 })).text)
+      .toMatch(/\nEnd one with debug_flow_cancel\.\nMore: more may match \(the result reached limit 2\)\. Older open runs are left out: raise limit \(max 500\) or narrow with created_by\.$/)
+    dbg.listSessions.mockResolvedValue(sessions(500))
+    expect((await call('list_flow_debug_sessions', { limit: 500 })).text).toMatch(/More: more may match \(the result reached limit 500\)\. Older open runs are left out: narrow with created_by\.$/)
+  })
+
+  it('a short list says none', async () => {
+    dbg.listSessions.mockResolvedValue(sessions(3))
+    expect((await call('list_flow_debug_sessions', {})).text).toMatch(/\nMore: none seen [^\n]*$/)
   })
 })

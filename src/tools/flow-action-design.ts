@@ -248,7 +248,7 @@ export function registerTestFlowActionTool(server: McpServer): void {
         "Test-run a custom action with inputs, as Action Designer's Test button does. IMPORTANT: its steps really run (scripts " +
         "execute, records change). Only when the user asked. With wait, returns the outputs; password-typed, credential-named " +
         "and undeclared ones show [redacted]. " +
-        "execute_action runs a published action instead.",
+        "Testing does not require publishing the action.",
       inputSchema: {
         instance: instanceParam,
         sys_id: actionParam,

@@ -361,6 +361,8 @@ All tests passed!
 
 ---
 
+> **Lists end with a `More:` line.** Every tool that returns a capped list says `More: none.`, `More: N more match. ...` (with the offset or cursor to pass, when it takes one) or `More: more may match (the result reached limit N). ...` (when the instance gives it no total). That line, not the number of rows, says whether to read again.
+
 ## query_table
 
 Query any ServiceNow table using the Table API. Returns records matching the specified criteria. Supports encoded query strings, field selection, and display value resolution.
@@ -377,6 +379,8 @@ Use this for general-purpose data retrieval from any table (incident, sys_user, 
 | `fields` | string | No | all fields | Comma-separated list of field names to return (e.g., `"sys_id,number,short_description"`). |
 | `limit` | number | No | `20` | Maximum number of records to return (1-1000). |
 | `display_value` | boolean | No | `false` | When true, returns display values instead of internal values for reference and choice fields. |
+| `offset` | number | No | `0` | Skip this many matching records: the page to read when the query has its own `ORDERBY`. |
+| `after_sys_id` | string | No | — | Read the records after this sys_id: the next page, as the previous result names it under `More:`. Records come sorted by `sys_id` unless the query has its own `ORDERBY`; reading after the last sys_id neither repeats nor skips a record when the table changes between calls. Not with an `ORDERBY` or `^NQ` in the query. |
 | `validate` | boolean | No | `true` | Check every field named in `query` and `fields` against the table's columns first, inherited ones included and dot-walks followed. An unknown field is an error naming the column most likely meant, and nothing is queried: the Table API ignores a condition on a field the table does not have and returns unrelated records. |
 
 ### Example Usage
@@ -427,7 +431,57 @@ Records returned: 2
 
 ---
 
+Every result says `More: none.` or `More: N more match. Call query_table again with the same arguments and after_sys_id X.` (or `offset X` when the query has its own order), and points at `export_records` for reading them all into a file. That line, not the number of rows, says whether to read again: a page shorter than `limit` is not the end, because the instance leaves out records the user may not read after counting them.
+
 A response that is not a list of records is an error (`the instance returned no list of records`), never an empty result. When the instance reports a total, the output says `Records returned: N of M matching`.
+
+
+## export_records
+
+Read every record a query matches and write them to a file on the machine the server runs on, a page at a time, instead of returning them. Returns how many were written of how many match, the file's full path, its format and the first three records, so a large result never goes into the model's context. Pages are read by `sys_id` when the order is its own, so a table that changes during the read repeats nothing.
+
+Reads only from the instance. The only thing written is the file: an absolute path ending in `.jsonl` (one record per line), `.json` (one array) or `.csv` (one header line; a reference is its stored sys_id), in an existing writable directory, inside `NEX_EXPORT_DIR` when that is set. An existing file is never overwritten; `append` adds to an existing `.jsonl` or `.csv`, and only on a server with `NEX_EXPORT_DIR` set. Annotated as a local write that never overwrites (`readOnlyHint: false`, `destructiveHint: false`).
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. |
+| `table` | string | **Yes** | — | The table to read, by name. |
+| `query` | string | No | — | An encoded query that selects the records. Omitted: every record of the table. |
+| `fields` | string | No | all fields | Comma-separated columns to write. |
+| `file` | string | **Yes** | — | Absolute path ending in `.jsonl`, `.json` or `.csv`. |
+| `append` | boolean | No | `false` | Add to an existing `.jsonl` or `.csv`. Only with `NEX_EXPORT_DIR` set. |
+| `display_value` | boolean | No | `false` | Write display values instead of stored values. |
+| `page_size` | number | No | `1000` | Records read per request, 1 to 10000. |
+| `max_records` | number | No | — | Stop after this many records; the result then says how many more match, and names the `after_sys_id` to resume from. |
+| `after_sys_id` | string | No | — | Resume an export that `max_records` stopped: only the records after this sys_id. |
+| `validate` | boolean | No | `true` | Check the fields of `query` and `fields` against the table first, as `query_table` does. |
+
+### Example Usage
+
+```json
+{
+  "name": "export_records",
+  "arguments": {
+    "table": "sys_user",
+    "query": "active=true^emailISNOTEMPTY",
+    "fields": "user_name,email",
+    "file": "/home/me/exports/users.jsonl"
+  }
+}
+```
+
+Result:
+
+```
+Wrote 611 records of 611 matching to /home/me/exports/users.jsonl
+Format: JSON Lines. Pages read: 1. Fields: user_name, email.
+More: none. Every matching record this user may read is in the file.
+First 3:
+{"user_name":"survey.user","email":"survey.user@email.com"}
+...
+```
 
 ## find_atf_tests
 
@@ -442,6 +496,7 @@ Search for ATF (Automated Test Framework) tests on a ServiceNow instance. Find t
 | `category` | string | No | — | Filter by test category (e.g., `"Custom"`, `"Module"`). |
 | `active` | boolean | No | `true` | Filter by active status. Defaults to true (only active tests). |
 | `limit` | number | No | `25` | Maximum number of tests to return (1-100). |
+| `offset` | number | No | `0` | Skip this many matching tests: the page to read. Tests are sorted by name, then sys_id, so pages do not overlap. The result names the next offset under `More:`. |
 
 ### Example Usage
 
@@ -617,7 +672,7 @@ Found: 3 result(s)
 
 === 3 result(s) found ===
 
-Tip: Use an application's sys_id as the `scope` parameter in execute_script to run scripts within that application's scope.
+Tip: Use an application's sys_id as the `scope` of a background script to run scripts within that application's scope.
 ```
 
 ---
@@ -2747,6 +2802,7 @@ Tab contexts:
 | `tab_context` | string | **Yes** | — | Category to list: `"installed"`, `"updates"`, or `"available_for_you"`. |
 | `search_key` | string | No | — | Optional keyword to filter results by name. |
 | `limit` | number | No | `50` | Maximum number of results to return (1-200). |
+| `offset` | number | No | `0` | Skip this many results: the page to read, as the result names it under `More:`. Whether the Store endpoint honours it is not confirmed. |
 
 ### Example Usage
 
@@ -3573,6 +3629,7 @@ List ServiceNow platform plugins. Returns plugin ID, name, version, and active s
 | `active_only` | boolean | No | `true` | When true, only return active plugins. |
 | `query` | string | No | — | Encoded query for advanced filtering on sys_plugins. |
 | `limit` | number | No | `50` | Maximum plugins to return (1-500). |
+| `offset` | number | No | `0` | Skip this many plugins: the page to read, as the result names it under `More:`. The plugins come in no fixed order, so pages can overlap. |
 
 ### Example Usage
 

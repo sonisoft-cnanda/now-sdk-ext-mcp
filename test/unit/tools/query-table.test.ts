@@ -25,6 +25,10 @@ const defaultSchemas: Record<string, any> = {
 }
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   checkQueryFields: realCore.checkQueryFields,
+  inStableOrder: realCore.inStableOrder,
+  pageOf: realCore.pageOf,
+  pagesBySysId: realCore.pagesBySysId,
+  queryAfter: realCore.queryAfter,
   fieldList: realCore.fieldList,
   isPolicyRefusal: realCore.isPolicyRefusal,
   queryFieldReader: () => (table: string) => mockSchemaRead(table),
@@ -156,7 +160,7 @@ describe('query_table tool', () => {
 
       expect(mockGet).toHaveBeenCalledWith(
         'incident',
-        expect.objectContaining({ sysparm_query: 'priority=1' })
+        expect.objectContaining({ sysparm_query: 'priority=1^ORDERBYsys_id' })
       )
     })
 
@@ -255,7 +259,7 @@ describe('query_table tool', () => {
   })
 
   describe('output formatting', () => {
-    it('should show "No records found" when result is empty', async () => {
+    it('limits an empty result to the current page when the total is unknown', async () => {
       // withConnectionRetry uses default mock implementation
       mockGet.mockResolvedValue({
         bodyObject: { result: [] },
@@ -270,7 +274,9 @@ describe('query_table tool', () => {
 
       const text = (result.content as any[])[0].text
       expect(text).toContain('Records returned: 0')
-      expect(text).toContain('No records found matching the query.')
+      expect(text).toContain('No records returned on this page.')
+      expect(text).toContain('More: unknown.')
+      expect(text).toContain('offset 20')
     })
 
     it('should format each record as JSON', async () => {
@@ -361,6 +367,100 @@ describe('query_table tool', () => {
     })
   })
 
+  describe('pages', () => {
+    const ok = (result: unknown, headers: Record<string, string> = {}) => ({ status: 200, statusText: 'OK', headers, bodyObject: { result } })
+    const callTool = (args: Record<string, unknown>) => client.callTool({ name: 'query_table', arguments: { table: 'incident', ...args } })
+    const text = (result: any) => (result.content as any[])[0].text as string
+    const rows = (n: number) => Array.from({ length: n }, (_unused, index) => ({ number: `INC${index}` }))
+    beforeEach(() => {
+      mockWithConnectionRetry.mockImplementation(async (_alias: any, op: any) => op({}))
+      mockIsRetryableResponse.mockReturnValue(false)
+    })
+
+    it('passes offset, and sorts by sys_id unless the query has its own order, so that pages do not overlap', async () => {
+      mockGet.mockResolvedValue(ok(rows(2), { 'x-total-count': '5' }))
+      await callTool({ query: 'active=true', limit: 2, offset: 2 })
+      expect(mockGet.mock.calls[0][1]).toMatchObject({ sysparm_limit: 2, sysparm_offset: 2, sysparm_query: 'active=true^ORDERBYsys_id' })
+      await callTool({ query: 'active=true^ORDERBYDESCnumber' })
+      expect(mockGet.mock.calls[1][1]).toMatchObject({ sysparm_offset: 0, sysparm_query: 'active=true^ORDERBYDESCnumber' })
+      await callTool({})
+      expect(mockGet.mock.calls[2][1]).toMatchObject({ sysparm_query: 'ORDERBYsys_id' })
+    })
+
+    it('names the next offset while more match, and says when the last page is reached', async () => {
+      mockGet.mockResolvedValue(ok(rows(2), { 'x-total-count': '5' }))
+      expect(text(await callTool({ limit: 2, offset: 2 }))).toContain('Records returned: 2 (3-4 of 5 matching)\nMore: 1 more match. Call query_table again with the same arguments and offset 4.')
+      mockGet.mockResolvedValue(ok(rows(1), { 'x-total-count': '5' }))
+      expect(text(await callTool({ limit: 2, offset: 4 }))).toContain('Records returned: 1 (5-5 of 5 matching)\nMore: none. This is the last page.')
+      mockGet.mockResolvedValue(ok(rows(3), { 'x-total-count': '3' }))
+      expect(text(await callTool({ limit: 20 }))).toContain('More: none. Every matching record is in this result.')
+    })
+
+    it('goes by the total, not by a short page: rows the user may not read are left out after counting', async () => {
+      mockGet.mockResolvedValue(ok(rows(15), { 'x-total-count': '40' }))
+      const page = text(await callTool({ limit: 20 }))
+      // The next page starts after the window of 20: offset 15 would read five of these records again.
+      expect(page).toContain('Records returned: 15 (1-20 of 40 matching)')
+      expect(page).toContain('Not returned: 5 in this range, which this user may not read.')
+      expect(page).toContain('More: 20 more match. Call query_table again with the same arguments and offset 20.')
+    })
+
+    it('an empty window is not the end while the total says more match', async () => {
+      // Measured: a table answered 0 rows with X-Total-Count 54.
+      mockGet.mockResolvedValue(ok([], { 'x-total-count': '54' }))
+      expect(text(await callTool({ limit: 20 }))).toContain('More: 34 more match. Call query_table again with the same arguments and offset 20.')
+      expect(text(await callTool({ limit: 20, offset: 40 }))).toContain('More: none.')
+    })
+
+    it('an empty window after a sys_id goes on inside that range', async () => {
+      const id = 'a'.repeat(32)
+      mockGet.mockResolvedValue(ok([], { 'x-total-count': '30' }))
+      expect(text(await callTool({ limit: 20, after_sys_id: id }))).toContain('Call query_table again with the same arguments and offset 20.')
+      mockGet.mockResolvedValue(ok([{ number: 'INC9', sys_id: 'b'.repeat(32) }], { 'x-total-count': '70' }))
+      const next = text(await callTool({ limit: 20, after_sys_id: id, offset: 20 }))
+      expect(mockGet.mock.calls[1][1]).toMatchObject({ sysparm_offset: 20, sysparm_query: `sys_id>${id}^ORDERBYsys_id` })
+      expect(next).toContain(`after_sys_id ${'b'.repeat(32)}, without offset.`)
+    })
+
+    it('names the next page by the last sys_id when the order is its own, and reads after it', async () => {
+      const id = (n: number) => `${String(n).padStart(4, '0')}${'a'.repeat(28)}`
+      mockGet.mockResolvedValue(ok([{ number: 'INC1', sys_id: id(1) }, { number: 'INC2', sys_id: id(2) }], { 'x-total-count': '5' }))
+      const first = text(await callTool({ query: 'active=true', fields: 'number', limit: 2 }))
+      // sys_id was asked for to name the next page, and is not shown: fields did not name it.
+      expect(mockGet.mock.calls[0][1]).toMatchObject({ sysparm_fields: 'number,sys_id' })
+      expect(first).not.toContain(id(1) + '"')
+      expect(first).toContain(`More: 3 more match. Call query_table again with the same arguments and after_sys_id ${id(2)}. To read them all into a file instead, call export_records.`)
+      mockGet.mockResolvedValue(ok([{ number: 'INC3', sys_id: id(3) }], { 'x-total-count': '1' }))
+      const second = text(await callTool({ query: 'active=true', fields: 'number', limit: 2, after_sys_id: id(2) }))
+      expect(mockGet.mock.calls[1][1]).toMatchObject({ sysparm_offset: 0, sysparm_query: `active=true^sys_id>${id(2)}^ORDERBYsys_id` })
+      expect(second).toContain(`Records returned: 1 (the first 1 after sys_id ${id(2)} of 1 left after it)`)
+      expect(second).toContain('More: none. This is the last page.')
+    })
+
+    it('refuses after_sys_id with a query that has its own order', async () => {
+      for (const args of [{ query: 'ORDERBYnumber', after_sys_id: 'a'.repeat(32) }, { query: 'a=1^NQb=2', after_sys_id: 'a'.repeat(32) }]) {
+        const result = await callTool(args)
+        expect(result.isError).toBe(true)
+        expect(text(result)).toContain('after_sys_id reads the next records in sys_id order')
+      }
+      expect(mockGet).not.toHaveBeenCalled()
+    })
+
+    it.each([0, 1])('without a total, advances a window of %i visible records relative to its cursor', async count => {
+      const cursor = 'a'.repeat(32)
+      mockGet.mockResolvedValue(ok(count ? [{ sys_id: 'b'.repeat(32) }] : []))
+      const page = text(await callTool({ after_sys_id: cursor, offset: 20, limit: 20 }))
+      expect(page).toContain('More: unknown.')
+      expect(page).toContain(`offset 40, keeping after_sys_id ${cursor}`)
+      expect(page).not.toMatch(/More: none|last page|Every matching|No records found|call export_records/)
+    })
+
+    it('without a total, a full page says that more may match', async () => {
+      mockGet.mockResolvedValue(ok(rows(2)))
+      expect(text(await callTool({ limit: 2 }))).toContain('More: more records may match. Call query_table again with the same arguments and offset 2.')
+    })
+  })
+
   describe('fields the table does not have, and responses that are not a list (NSE-6, NSE-32)', () => {
     const ok = (result: unknown, headers: Record<string, string> = {}) => ({ status: 200, statusText: 'OK', headers, bodyObject: { result } })
     const callTool = (args: Record<string, unknown>) => client.callTool({ name: 'query_table', arguments: { table: 'incident', ...args } })
@@ -405,8 +505,10 @@ describe('query_table tool', () => {
 
     it('says how many match in all when the instance gives the total', async () => {
       mockGet.mockResolvedValue(ok([{ number: 'INC1' }, { number: 'INC2' }], { 'x-total-count': '57' }))
-      expect(text(await callTool({ query: 'active=true', limit: 2 }))).toContain('Records returned: 2 of 57 matching')
-      mockGet.mockResolvedValue(ok([]))
+      const paged = text(await callTool({ query: 'active=true', limit: 2 }))
+      expect(paged).toContain('Records returned: 2 (1-2 of 57 matching)')
+      expect(paged).toContain('More: 55 more match. Call query_table again with the same arguments and offset 2.')
+      mockGet.mockResolvedValue(ok([], { 'x-total-count': '0' }))
       expect(text(await callTool({ query: 'active=true' }))).toContain('No records found matching the query.')
     })
   })

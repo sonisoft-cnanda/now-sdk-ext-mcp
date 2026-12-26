@@ -3,6 +3,7 @@ import { z } from "zod";
 import { SyslogReader } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromPage } from "../common/more-line.js";
 
 /**
  * Registers the query_syslog tool on the MCP server.
@@ -128,6 +129,9 @@ export function registerQuerySyslogTool(server: McpServer): void {
 
         lines.push("");
         lines.push(`=== ${records.length} entries returned ===`);
+        // Core returns no total and takes no offset, so only a full page says more may match. Newest first: the
+        // older entries are the ones left out.
+        lines.push(moreFromPage(records.length, limit, "Older entries are left out: narrow the query (e.g. sys_created_on>...), raise limit (max 500), or page the table with query_table.").line);
 
         return {
           content: [

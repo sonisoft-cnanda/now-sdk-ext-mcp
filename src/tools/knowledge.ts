@@ -4,6 +4,7 @@ import { KnowledgeManager, isPolicyRefusal, type KnowledgeLifecycleAction, type 
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, text as textResult } from "../common/tool-text.js";
+import { moreFromPage, nextPage } from "../common/more-line.js";
 
 /**
  * Instance parameter description shared across knowledge tools.
@@ -62,9 +63,11 @@ export function registerListKnowledgeBasesTool(server: McpServer): void {
           return await mgr.listKnowledgeBases({ query, active, limit, offset });
         });
 
+        // Core returns no total, so only a full page says more may match.
+        const more = moreFromPage(results.length, limit, nextPage("list_knowledge_bases", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
-            content: [{ type: "text" as const, text: "No knowledge bases found." }],
+            content: [{ type: "text" as const, text: `No knowledge bases found.\n${more}` }],
           };
         }
 
@@ -76,7 +79,7 @@ export function registerListKnowledgeBasesTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Found ${results.length} knowledge base(s):\n\n${lines.join("\n")}`,
+              text: `Found ${results.length} knowledge base(s):\n\n${lines.join("\n")}\n\n${more}`,
             },
           ],
         };
@@ -183,9 +186,11 @@ export function registerListKbCategoriesTool(server: McpServer): void {
           });
         });
 
+        // Core returns no total, so only a full page says more may match.
+        const more = moreFromPage(results.length, limit, nextPage("list_kb_categories", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
-            content: [{ type: "text" as const, text: "No categories found." }],
+            content: [{ type: "text" as const, text: `No categories found.\n${more}` }],
           };
         }
 
@@ -196,7 +201,7 @@ export function registerListKbCategoriesTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Found ${results.length} category(ies):\n\n${lines.join("\n")}`,
+              text: `Found ${results.length} category(ies):\n\n${lines.join("\n")}\n\n${more}`,
             },
           ],
         };
@@ -325,9 +330,11 @@ export function registerListKbArticlesTool(server: McpServer): void {
           });
         });
 
+        // Core returns no total, so only a full page says more may match.
+        const more = moreFromPage(results.length, limit, nextPage("list_kb_articles", offset + limit), offset + limit).line;
         if (results.length === 0) {
           return {
-            content: [{ type: "text" as const, text: "No articles found." }],
+            content: [{ type: "text" as const, text: `No articles found.\n${more}` }],
           };
         }
 
@@ -339,7 +346,7 @@ export function registerListKbArticlesTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Found ${results.length} article(s):\n\n${lines.join("\n")}`,
+              text: `Found ${results.length} article(s):\n\n${lines.join("\n")}\n\n${more}`,
             },
           ],
         };

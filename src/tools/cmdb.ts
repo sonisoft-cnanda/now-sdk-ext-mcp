@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CMDBRelationships } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { MORE_NONE_SEEN } from "../common/more-line.js";
 
 /**
  * Registers the get_cmdb_relationships tool on the MCP server.
@@ -53,7 +54,9 @@ export function registerGetCmdbRelationshipsTool(server: McpServer): void {
           .min(1)
           .max(1000)
           .default(100)
-          .describe("Maximum number of relationships to return. Default is 100."),
+          .describe(
+            "Maximum number of relationships to read in each direction (both reads up to twice this). Default is 100."
+          ),
       },
     },
     async ({ instance, ci_sys_id, direction, relation_type, limit }) => {
@@ -92,6 +95,17 @@ export function registerGetCmdbRelationshipsTool(server: McpServer): void {
           lines.push("");
           lines.push("No relationships found.");
         }
+
+        // Core returns no total and takes no offset. limit caps each direction's read, so a direction that came back
+        // with limit relationships may have left some behind. (A relationship whose CI could not be read is dropped
+        // after the read, so a direction can also look short when it was full.)
+        const full = (["downstream", "upstream"] as const).filter(
+          (side) => (result.relationships ?? []).filter((rel) => rel.direction === side).length >= limit
+        );
+        lines.push("");
+        lines.push(full.length
+          ? `More: more may match (the result reached limit ${limit} ${full.join(" and ")}). Raise limit (max 1000), filter by relation_type, or read cmdb_rel_ci with query_table (parent= or child= the CI), which pages.`
+          : MORE_NONE_SEEN);
 
         return {
           content: [{ type: "text" as const, text: lines.join("\n") }],
@@ -211,10 +225,16 @@ export function registerTraverseCmdbGraphTool(server: McpServer): void {
         lines.push(`Nodes discovered: ${result.nodes?.length ?? 0}`);
         lines.push(`Edges discovered: ${result.edges?.length ?? 0}`);
         lines.push(`API calls made: ${result.apiCallCount ?? 0}`);
+        // The traversal's own cap, said as every capped list says it. Core gives no count of what lies beyond.
+        // A depth stop is reported whenever a node at max_depth was reached, even one with nothing past it.
         if (result.truncated) {
-          lines.push(
-            `WARNING: Traversal was truncated — ${result.truncationReason || "limit reached"}`
-          );
+          const byDepth = /depth/i.test(result.truncationReason ?? "");
+          lines.push(byDepth
+            ? `More: more may match (the traversal reached max_depth ${max_depth}). Raise max_depth (max 5), or traverse again from a node at depth ${max_depth}.`
+            : `More: more may match (the result reached max_nodes ${max_nodes}). Raise max_nodes (max 1000), lower max_depth, filter by relation_type, or traverse again from a node at the edge.`);
+        } else {
+          // Core reads at most 100 relationships of a node in each direction, and does not say when it stopped there.
+          lines.push("More: none seen. At most 100 relationships per node and direction are read; get_cmdb_relationships reads more of one node.");
         }
 
         if (result.nodes && result.nodes.length > 0) {

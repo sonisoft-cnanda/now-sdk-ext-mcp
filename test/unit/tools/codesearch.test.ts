@@ -945,3 +945,57 @@ describe('add_code_search_table tool', () => {
     })
   })
 })
+
+// ============================================================
+// Whether more match: the search returns no total and takes no offset
+// ============================================================
+
+describe('code search tools say whether more may match', () => {
+  let server: McpServer
+  let client: Client
+  const textOf = (result: any) => (result.content as any[])[0].text as string
+  // A record matching in two fields is two results and one record: limit counts records.
+  const results = (records: number) => createMockCodeSearchResults(records).flatMap((r, i) => [
+    { ...r, table: 'sys_script_include', name: `Utils${i}` },
+    { ...r, table: 'sys_script_include', name: `Utils${i}`, field: 'description' },
+  ])
+
+  beforeEach(async () => {
+    jest.clearAllMocks()
+    mockWithConnectionRetry.mockImplementation(async (_alias: any, operation: any) => operation({}))
+    mockFormatResultsAsText.mockReturnValue('(results)')
+    server = new McpServer({ name: "test-server", version: "1.0.0" })
+    registerCodeSearchTool(server)
+    registerListCodeSearchGroupsTool(server)
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    client = new Client({ name: "test-client", version: "1.0.0" })
+    await client.connect(clientTransport)
+  })
+  afterEach(async () => { await client.close(); await server.close() })
+
+  it('code_search: limit records came back, so more may match', async () => {
+    mockSearch.mockResolvedValue(results(3))
+    expect(textOf(await client.callTool({ name: 'code_search', arguments: { term: 'x', search_group: 'g', limit: 3 } })))
+      .toMatch(/\n\nMore: more may match \(the result reached limit 3\)\. Raise limit, or narrow the search with search_group, table or current_app\.$/)
+  })
+
+  it('code_search: fewer records than limit, counted by record not by field, is the end', async () => {
+    mockSearch.mockResolvedValue(results(2))
+    expect(textOf(await client.callTool({ name: 'code_search', arguments: { term: 'x', search_group: 'g', limit: 3 } }))).toMatch(/\n\nMore: none seen [^\n]*$/)
+  })
+
+  it('code_search: without a limit it cannot know, and says so', async () => {
+    mockSearch.mockResolvedValue(results(2))
+    expect(textOf(await client.callTool({ name: 'code_search', arguments: { term: 'x', search_group: 'g' } }))).toMatch(/More: unknown\. No limit was given.*Pass limit to be told whether more match\.$/)
+    mockSearch.mockResolvedValue([])
+    expect(textOf(await client.callTool({ name: 'code_search', arguments: { term: 'x', search_group: 'g' } }))).toMatch(/More: none\.$/)
+  })
+
+  it('list_code_search_groups: a full page may have more, a short one does not', async () => {
+    mockGetSearchGroups.mockResolvedValue(createMockCodeSearchGroups(2))
+    expect(textOf(await client.callTool({ name: 'list_code_search_groups', arguments: { limit: 2 } })))
+      .toContain('=== 2 group(s) found ===\nMore: more may match (the result reached limit 2). Raise limit.\n')
+    expect(textOf(await client.callTool({ name: 'list_code_search_groups', arguments: {} }))).toContain('=== 2 group(s) found ===\nMore: none seen (no count available; records this user may not read are left out unsaid).\n')
+  })
+})

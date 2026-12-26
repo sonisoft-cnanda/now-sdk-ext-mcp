@@ -263,7 +263,7 @@ describe('find_atf_tests tool', () => {
 
       const queryParams = mockGet.mock.calls[0][1] as Record<string, string>
       const q = queryParams.sysparm_query
-      expect(q).toBe('active=true^ORDERBYname')
+      expect(q).toBe('active=true^ORDERBYname^ORDERBYsys_id')
     })
   })
 
@@ -364,5 +364,59 @@ describe('find_atf_tests tool', () => {
       expect(text).toContain('Error searching ATF tests')
       expect(text).toContain('HTTP 403')
     })
+  })
+})
+
+// ============================================================
+// Whether more match: X-Total-Count decides, with the offset to pass
+// ============================================================
+
+describe('find_atf_tests says whether more match', () => {
+  let server: McpServer
+  let client: Client
+  const tests = (n: number) => Array.from({ length: n }, (_unused, i) => ({ sys_id: String(i).padStart(32, '0'), name: `Test ${i}`, description: '', active: 'true' }))
+  const call = async (args: Record<string, unknown>) => ((await client.callTool({ name: 'find_atf_tests', arguments: args })).content as any[])[0].text as string
+
+  beforeEach(async () => {
+    jest.clearAllMocks()
+    mockWithConnectionRetry.mockImplementation(async (_alias: any, operation: any) => operation({}))
+    mockIsRetryableResponse.mockReturnValue(false)
+    server = new McpServer({ name: "test-server", version: "1.0.0" })
+    registerFindAtfTestsTool(server)
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    client = new Client({ name: "test-client", version: "1.0.0" })
+    await client.connect(clientTransport)
+  })
+  afterEach(async () => { await client.close(); await server.close() })
+
+  it('names how many more and the offset on a full page with a larger total', async () => {
+    mockGet.mockResolvedValue({ status: 200, bodyObject: { result: tests(25) }, headers: { 'x-total-count': '60' } })
+    const text = await call({ search_term: 'incident' })
+    expect(text).toContain('Found: 25 test(s) of 60 matching\nMore: 35 more match. Call find_atf_tests again with the same arguments and offset 25.')
+    expect(mockGet.mock.calls[0][1]).toEqual(expect.objectContaining({ sysparm_offset: 0, sysparm_limit: 25 }))
+  })
+
+  it('says none on the last page, and passes the offset', async () => {
+    mockGet.mockResolvedValue({ status: 200, bodyObject: { result: tests(10) }, headers: { 'x-total-count': '60' } })
+    const text = await call({ offset: 50 })
+    expect(text).toContain('Found: 10 test(s) of 60 matching\nMore: none.')
+    expect(mockGet.mock.calls[0][1]).toEqual(expect.objectContaining({ sysparm_offset: 50 }))
+  })
+
+  it('goes by the total, not the row count: a short page with more matching is not the end', async () => {
+    mockGet.mockResolvedValue({ status: 200, bodyObject: { result: tests(20) }, headers: { 'x-total-count': '60' } })
+    // The default limit is 25: the window was 25, five of which this user may not read.
+    expect(await call({})).toContain('More: 35 more match. Call find_atf_tests again with the same arguments and offset 25.')
+  })
+
+  it('without a total, says more may match on a full page', async () => {
+    mockGet.mockResolvedValue({ status: 200, bodyObject: { result: tests(5) } })
+    expect(await call({ limit: 5, offset: 10 })).toContain('Found: 5 test(s)\nMore: more may match (the result reached limit 5). Call find_atf_tests again with the same arguments and offset 15.')
+  })
+
+  it('without a total, says none on a short page', async () => {
+    mockGet.mockResolvedValue({ status: 200, bodyObject: { result: tests(3) } })
+    expect(await call({ limit: 5 })).toContain('Found: 3 test(s)\nMore: none seen (no count available; records this user may not read are left out unsaid).')
   })
 })

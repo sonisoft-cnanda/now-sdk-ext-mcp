@@ -23,10 +23,15 @@ import { registerListToolPackagesTool } from "./tools/tool-packages.js";
 import { registerGetPolicyStatusTool } from "./tools/policy-status.js";
 import { registerGetAuthStatusTool } from "./tools/auth-status.js";
 import { resolveToolPackage, reportResolution } from "./common/tool-packages.js";
+import { serverInstructions } from "./common/instructions.js";
+import { setSessionTools } from "./common/session-tools.js";
 import { readServerVersion } from "./common/version.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 const log = getLogger("mcp");
+
+// Resolved before the server is constructed: the instructions name only the tools this session has.
+const activePackage = resolveToolPackage(process.env.MCP_TOOL_PACKAGE);
 const server = new McpServer(
   {
     name: "now-sdk-ext-mcp",
@@ -42,6 +47,8 @@ const server = new McpServer(
       tools: {},
       resources: {},
     },
+    // The first thing a model reads, and often the only thing before it searches for a tool.
+    instructions: serverInstructions(activePackage.tools),
   }
 );
 
@@ -56,8 +63,8 @@ registerServiceNowResources(server);
 // package can select a subset. Resolution happens once, before registration —
 // filtering after the fact would still pay the import cost and still advertise
 // the tools in tools/list.
-const activePackage = resolveToolPackage(process.env.MCP_TOOL_PACKAGE);
 reportResolution(activePackage);
+setSessionTools(activePackage.tools);
 
 // Registered through the guard, not the server directly. The Proxy intercepts
 // registerTool and wraps each handler with a permission check — a tool cannot opt out,

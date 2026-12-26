@@ -3,6 +3,7 @@ import { z } from "zod";
 import { EffectiveSchema, isTableReadError } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromTotal } from "../common/more-line.js";
 
 /**
  * Registers the lookup_columns tool on the MCP server.
@@ -80,7 +81,9 @@ export function registerLookupColumnsTool(server: McpServer): void {
         if (search_term) {
           lines.push(`Search: "${search_term}"`);
         }
-        lines.push(`Found: ${matching.length} column(s)${matching.length > columns.length ? `, showing the first ${columns.length}; raise limit or narrow the search for the rest` : ""}`);
+        lines.push(`Found: ${matching.length} column(s)${matching.length > columns.length ? `, showing the first ${columns.length}` : ""}`);
+        // Every column is read, so the total is known; the cap is this tool's own, with no offset.
+        lines.push(moreFromTotal("lookup_columns", columns.length, matching.length).line);
 
         if (columns.length === 0) {
           lines.push("");

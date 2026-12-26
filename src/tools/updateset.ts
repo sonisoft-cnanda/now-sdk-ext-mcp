@@ -5,6 +5,7 @@ import { setLine, workingSetErrorText, workingSetLine } from "./working-set.js";
 import { withConnectionRetry } from "../common/connection.js";
 import { progressReporter } from "../common/progress.js";
 import { annotationsFor } from "../common/annotations.js";
+import { MORE_NONE_SEEN, moreFromPage } from "../common/more-line.js";
 
 /**
  * Registers the get_current_update_set tool on the MCP server.
@@ -142,12 +143,14 @@ export function registerListUpdateSetsTool(server: McpServer): void {
             content: [
               {
                 type: "text" as const,
-                text: "No update sets found matching the criteria.",
+                text: `No update sets found matching the criteria.\n${MORE_NONE_SEEN}`,
               },
             ],
           };
         }
 
+        // Core returns no total and takes no offset, so only a full page says more may match.
+        const more = moreFromPage(results.length, limit, "Narrow the query (e.g. state=in progress) or raise limit (max 500).").line;
         const lines = results.map((us, index) => {
           const parts = [
             `${index + 1}. ${us.name}`,
@@ -164,7 +167,7 @@ export function registerListUpdateSetsTool(server: McpServer): void {
           content: [
             {
               type: "text" as const,
-              text: `Found ${results.length} update set(s):\n\n${lines.join("\n\n")}`,
+              text: `Found ${results.length} update set(s):\n\n${lines.join("\n\n")}\n\n${more}`,
             },
           ],
         };

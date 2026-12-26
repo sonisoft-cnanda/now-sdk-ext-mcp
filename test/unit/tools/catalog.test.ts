@@ -492,3 +492,37 @@ describe('submit_catalog_request tool', () => {
     expect(mockWithConnectionRetry).toHaveBeenCalledWith('prod', expect.any(Function))
   })
 })
+
+// ============================================================
+// Whether more match: core returns no total, so only a full page says more may match
+// ============================================================
+
+describe('catalog lists say whether more may match', () => {
+  const items = (n: number) => Array.from({ length: n }, (_unused, i) => ({ sys_id: `item${i}`, name: `Item ${i}`, short_description: '', active: 'true' }))
+  const categories = (n: number) => Array.from({ length: n }, (_unused, i) => ({ sys_id: `cat${i}`, title: `Cat ${i}`, description: '', active: 'true' }))
+  const textOf = (result: any) => (result.content as any[])[0].text as string
+
+  it('list_catalog_items names the next offset on a full page, and none on a short or empty one', async () => {
+    const { server, client } = await setupTool(registerListCatalogItemsTool)
+    try {
+      mockListCatalogItems.mockResolvedValue(items(20))
+      expect(textOf(await client.callTool({ name: 'list_catalog_items', arguments: { offset: 40 } })))
+        .toMatch(/\n\nMore: more may match \(the result reached limit 20\)\. Call list_catalog_items again with the same arguments and offset 60\.$/)
+      mockListCatalogItems.mockResolvedValue(items(7))
+      expect(textOf(await client.callTool({ name: 'list_catalog_items', arguments: { offset: 40 } }))).toMatch(/\n\nMore: none seen [^\n]*$/)
+      mockListCatalogItems.mockResolvedValue([])
+      expect(textOf(await client.callTool({ name: 'list_catalog_items', arguments: { offset: 60 } }))).toBe('No catalog items found.\nMore: none seen (no count available; records this user may not read are left out unsaid).')
+    } finally { await client.close(); await server.close() }
+  })
+
+  it('list_catalog_categories names the next offset on a full page, and none on a short one', async () => {
+    const { server, client } = await setupTool(registerListCatalogCategoriesTool)
+    try {
+      mockListCatalogCategories.mockResolvedValue(categories(5))
+      expect(textOf(await client.callTool({ name: 'list_catalog_categories', arguments: { limit: 5 } })))
+        .toMatch(/More: more may match \(the result reached limit 5\)\. Call list_catalog_categories again with the same arguments and offset 5\.$/)
+      mockListCatalogCategories.mockResolvedValue(categories(4))
+      expect(textOf(await client.callTool({ name: 'list_catalog_categories', arguments: { limit: 5 } }))).toMatch(/More: none seen [^\n]*$/)
+    } finally { await client.close(); await server.close() }
+  })
+})

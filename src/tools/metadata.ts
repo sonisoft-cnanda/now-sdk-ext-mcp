@@ -133,8 +133,7 @@ const REMEDIATION: Record<string, string> = {
   column_has_choices:
     "The column has choices of its own (counted). The platform keeps them when it deletes the column, and once the " +
     "column is gone remove_choice refuses them, so they can then only be removed in the platform's UI. Remove them " +
-    "first with remove_choice (get_choice_list lists them), or ask the user whether they may be left behind and pass " +
-    "acknowledge_orphan_choices.",
+    "first with remove_choice (get_choice_list lists them), or stop and ask the user whether they may be left behind.",
   column_not_deletable:
     "The platform does not allow this column to be deleted: only a u_ column, or a scoped application's own column, can be. " +
     "A vendor column cannot be removed.",
@@ -479,7 +478,7 @@ export function registerRemoveTableColumnTool(server: McpServer): void {
       description:
         "Remove a column from a table (the platform's Delete on its dictionary record), with every DELETE capture verified in " +
         "the named update set. It deletes the column's data here and wherever the set is committed: only when the user asked. " +
-        "Refused while rows hold values, or while client scripts or UI policy actions name it, unless those are acknowledged.",
+        "Refused while rows hold values, while it has choices of its own, or while client scripts or UI policy actions name it, unless those are acknowledged.",
       inputSchema: {
         instance: instanceParam,
         table: z.string().regex(IDENT).describe("The table."),

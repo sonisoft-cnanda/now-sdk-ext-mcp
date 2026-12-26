@@ -58,7 +58,7 @@ import { instanceParam } from "./working-set.js";
  * write. Policy refusals come back as "refused by policy" results (see failureFor), never as a cleanup hint.
  */
 
-const NEVER_SWITCHES = "The update set is never switched by this tool: select an In progress set first (set_current_update_set).";
+const NEVER_SWITCHES = "The update set is never switched by this tool: select an In progress set first.";
 const RUNS_FOR_REAL = "This runs the flow for real: records it creates or changes are kept.";
 
 type Guarded<T> = { refused: string } | { result: T };
@@ -261,7 +261,7 @@ export function registerUpdateFlowTool(server: McpServer): void {
         update_set: updateSetParam.describe(
           "Required unless preview: the sys_id of the update set this change must be captured in (get_current_update_set). " +
             "Refused before anything is written when it is not your current update set. This tool never switches it: " +
-            "select one first with set_current_update_set."
+            "select one first in the update set picker."
         ),
       },
     },
@@ -723,14 +723,14 @@ export function registerTestFlowWithRecordTool(server: McpServer): void {
         `Test-run a record-triggered flow (created, updated, or created or updated) against one existing record, as Flow ` +
         `Designer's Test button does, building the trigger values itself; the flow need not be published. ${RUNS_FOR_REAL} ` +
         "Only when the user asked. Reports whether it was dispatched, and with wait the run's end state, read back. For a flow " +
-        "that is not record-triggered use test_flow with an explicit output map.",
+        "that is not record-triggered use Flow Designer with an explicit output map.",
       inputSchema: {
         instance: instanceParam,
         flow: flowParam,
         record_sys_id: z.string().regex(SYS_ID).describe("The record to run the flow against; it must be in the trigger's table."),
         wait: waitParam,
         timeout_seconds: testTimeoutParam,
-        payload_shape: z.enum(["full", "core"]).optional().describe("Body of the test request. Default full; core is what test_flow sends."),
+        payload_shape: z.enum(["full", "core"]).optional().describe("Body of the test request. Default full."),
       },
     },
     async ({ instance, flow, record_sys_id, wait, timeout_seconds, payload_shape }) => {
@@ -882,7 +882,7 @@ export function registerCopyFlowVerifiedTool(server: McpServer): void {
         "Copy a flow with Flow Designer's copy call and finish it as the designer does, then prove it: saved, a Save version " +
         "read back, edit lock released, captured in your current update set (anything else fails), the source unchanged, and the " +
         "copy's trigger and action types equal to the source's. Lists what it did not verify. Refuses a subflow source and a " +
-        "name already used in the target scope before allocating anything. copy_flow is the one-call unverified copy. " +
+        "name already used in the target scope before allocating anything. " +
         OPTIONAL_UPDATE_SET,
       inputSchema: {
         instance: instanceParam,

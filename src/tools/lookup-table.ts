@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isTableReadError, TableHierarchy } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { annotationsFor } from "../common/annotations.js";
+import { moreFromTotal } from "../common/more-line.js";
 
 /**
  * Registers the lookup_table tool on the MCP server.
@@ -61,6 +62,9 @@ export function registerLookupTableTool(server: McpServer): void {
         const shown = found.tables.length;
         const total = found.truncated ? `more than ${found.total}` : String(found.total);
         lines.push(`Found: ${total} table(s)${shown < found.total || found.truncated ? `, the ${shown} nearest shown` : ""}`);
+        // Core counts the matches (up to the 500 it reads) and takes no offset: the rest are reached by a narrower
+        // term or a higher limit. When it stopped counting, the total is a lower bound.
+        lines.push(moreFromTotal("lookup_table", shown, found.total, undefined, found.truncated).line);
 
         if (shown === 0) {
           lines.push("");
