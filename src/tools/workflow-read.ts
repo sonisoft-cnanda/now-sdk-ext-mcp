@@ -11,6 +11,7 @@ import {
   renderWorkflowOutline,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { moreFromPage } from "../common/more-line.js";
 import { instanceParam } from "./working-set.js";
@@ -54,7 +55,7 @@ export function registerListWorkflowsTool(server: McpServer): void {
       title: "List Workflows",
       description: "List legacy Workflow Editor workflows with the state of their published and checked-out versions.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         name: z.string().max(100).regex(/^[^\p{Cc}^]*$/u).optional().describe("Name contains this text."),
         table: z.string().regex(/^[a-z0-9_]{1,80}$/).optional().describe("The workflow's table, e.g. sc_req_item."),
         limit: z.number().int().min(1).max(500).optional().describe("Maximum workflows to list. Default 50."),
@@ -121,7 +122,7 @@ export function registerGetWorkflowTool(server: McpServer): void {
         "Read one legacy workflow version's definition as JSON: its activities with their exits (and variable values), " +
         "transitions, stages and editor status. For a readable view use outline_workflow.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         workflow: workflowParam,
         version: versionParam,
         include_variables: z.boolean().optional().describe("Include each activity's variable values (scripts included). Default true."),
@@ -151,7 +152,7 @@ export function registerOutlineWorkflowTool(server: McpServer): void {
         "Show a legacy workflow as a readable outline (default), a node list (every activity with its exits and where it is " +
         "reached from), a structural analysis, or a Mermaid flowchart.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         workflow: workflowParam,
         version: versionParam,
         view: z.enum(["outline", "nodes", "analysis", "mermaid"]).optional().describe("Which view. Default outline."),
@@ -186,7 +187,7 @@ export function registerExportWorkflowTool(server: McpServer): void {
       description:
         "Export a legacy workflow version as one complete JSON document (now-sdk-ext/legacy-workflow@1): every activity with " +
         "its variables, the transitions and conditions. Read-only.",
-      inputSchema: { instance: instanceParam, workflow: workflowParam, version: versionParam },
+      inputSchema: { instance: readInstanceParam, workflow: workflowParam, version: versionParam },
     },
     async ({ instance, workflow, version }) => {
       try {
@@ -210,7 +211,7 @@ export function registerConvertWorkflowTool(server: McpServer): void {
         "and a Fluent (now-sdk) skeleton for the flow, returned as text. Read-only: nothing is written to the instance or to " +
         "disk.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         workflow: workflowParam,
         version: versionParam,
         include_fluent: z.boolean().optional().describe("Include the generated Fluent source files. Default true."),
@@ -287,7 +288,7 @@ export function registerListWorkflowActivityTypesTool(server: McpServer): void {
         "List legacy workflow activity types, or describe one as this instance defines it (its variables, default " +
         "conditions, and optionally its implementation script or how published workflows configure it).",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         type: z.string().max(100).regex(/^[^\p{Cc}^]*$/u).optional().describe("An activity type name or sys_id to describe. Omit to list."),
         name: z.string().max(100).regex(/^[^\p{Cc}^]*$/u).optional().describe("Listing: name contains this text."),
         category: z.string().max(100).regex(/^[^\p{Cc}^]*$/u).optional().describe("Listing: category, e.g. Approvals, Timers, Utilities."),

@@ -6,6 +6,7 @@ import {
   type CriteriaMatch, type FieldAccessRule, type FieldEffect, type OperationAccess, type RoleChangePlan, type RolePath,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { hasTool } from "../common/session-tools.js";
 import { changeFailure, changeTime, confirmParam, failure, hostOf, mismatch, refused, tokenOf, within } from "../common/plan-confirm.js";
@@ -136,7 +137,7 @@ export function registerRunAccessAnalysisTool(server: McpServer): void {
       description: "Explain access, blocking rules and row filters for a user on a table, record or field without impersonation or saving. " +
         "Without a record, conditions cannot be evaluated. Needs execute and admin." +
         (hasTool("save_access_analysis") ? " Use save_access_analysis for record history." : ""),
-      inputSchema: unsavedInput,
+      inputSchema: { ...unsavedInput, instance: readInstanceParam },
     }, async ({ instance, user, table, record, field, operations, with_role }) =>
       analyze("run_access_analysis", instance, { user, table, record, field, operations, withRole: with_role, readAsUser: false, save: false }));
 }
@@ -174,7 +175,7 @@ export function registerListAccessAnalysesTool(server: McpServer): void {
     {
       annotations: annotationsFor("list_access_analyses"), title: "List Access Analyses",
       description: "List saved Access Analyzer requests, newest first. Use get_access_analysis with a returned sys_id for verdicts. Read-only.",
-      inputSchema: { instance: instanceParam, limit: z.number().int().min(1).max(200).default(20) },
+      inputSchema: { instance: readInstanceParam, limit: z.number().int().min(1).max(200).default(20) },
     }, async ({ instance, limit }) => history("list_access_analyses", instance, async (analyzer) => {
       const { analyses, hasMore } = await analyzer.listAnalyses({ limit });
       if (!analyses.length) return ["No saved analyses visible. Use run_access_analysis for a fresh verdict."];
@@ -188,7 +189,7 @@ export function registerGetAccessAnalysisTool(server: McpServer): void {
     {
       annotations: annotationsFor("get_access_analysis"), title: "Get Access Analysis",
       description: "Read one saved Access Analyzer request and its per-operation results. These are historical, not current access.",
-      inputSchema: { instance: instanceParam, sys_id: sysId("Saved request sys_id from list_access_analyses.") },
+      inputSchema: { instance: readInstanceParam, sys_id: sysId("Saved request sys_id from list_access_analyses.") },
     }, async ({ instance, sys_id }) => history("get_access_analysis", instance, async (analyzer) => {
       const { analysis, results } = await analyzer.getAnalysis(sys_id);
       return [analysisLine(analysis), ...results.map((r) => `${r.operation}: ${r.overall}; ACL: ${r.acl}; data filtration: ${r.dataFiltration}; access handler: ${r.accessHandler}`),
@@ -215,7 +216,7 @@ export function registerListFieldAccessRulesTool(server: McpServer): void {
         "uses: only the nearest name with an active rule counts, for the table and the field separately. Configuration, not an answer " +
         "about a user; for that use run_access_analysis. Read-only.",
       inputSchema: {
-        instance: instanceParam, table: tableParam, field: identifier,
+        instance: readInstanceParam, table: tableParam, field: identifier,
         operation: z.enum(["read", "write", "create", "delete"]).optional(),
         all: z.boolean().default(false).describe("Also rules that are inactive or not used."),
       },
@@ -246,7 +247,7 @@ export function registerListUserRolesTool(server: McpServer): void {
       description:
         "The roles of a user and how the user comes by each: given directly, through a group or through another role. With role, every way " +
         "to that one. Needs the user_admin or admin role. Read-only.",
-      inputSchema: { instance: instanceParam, user: userParam, role: named("Only this role").optional() },
+      inputSchema: { instance: readInstanceParam, user: userParam, role: named("Only this role").optional() },
     },
     async ({ instance, user, role }) => {
       try {
@@ -269,7 +270,7 @@ export function registerListRoleHoldersTool(server: McpServer): void {
       title: "List Role Holders",
       description: "Who has a role, given directly or inherited, by user name. list_user_roles says through what. Read-only.",
       inputSchema: {
-        instance: instanceParam, role: named("The role"),
+        instance: readInstanceParam, role: named("The role"),
         direct_only: z.boolean().default(false).describe("Only users it was given to directly."),
         limit: z.number().int().min(1).max(1000).default(100).describe("How many to return, 1 to 1000."),
       },
@@ -298,7 +299,7 @@ export function registerCheckUserSignInTool(server: McpServer): void {
         "What stops a user from signing in, as far as the account itself says: inactive, locked out, password change due, web services only; " +
         "and recent failed sign-ins. It knows nothing about passwords, single sign-on or network rules. Read-only." +
         (hasTool("unlock_user") ? " Use unlock_user to unlock a locked account." : ""),
-      inputSchema: { instance: instanceParam, user: userParam },
+      inputSchema: { instance: readInstanceParam, user: userParam },
     },
     async ({ instance, user }) => {
       try {
@@ -327,7 +328,7 @@ export function registerCheckVisibilityTool(server: McpServer): void {
         "Whether a user sees a catalog item, a knowledge article or a knowledge base, and which user criteria decide. The instance's own " +
         "checks give the answer. Name exactly one of item, article and knowledge_base. Changes nothing. Needs the admin role.",
       inputSchema: {
-        instance: instanceParam, user: userParam,
+        instance: readInstanceParam, user: userParam,
         item: named("A catalog item").optional(),
         article: z.string().regex(/^(?:[A-Za-z]+\d+|[0-9a-f]{32})$/).optional().describe("Number or sys_id of a knowledge article."),
         knowledge_base: named("A knowledge base (title)").optional(),
@@ -372,7 +373,7 @@ export function registerExplainFieldBehaviorTool(server: McpServer): void {
         "Why is this field mandatory, read-only or hidden on this record? The dictionary, its overrides, data policies and UI policies in the " +
         "order they take effect, each condition tested on the record. Client scripts that name the field are listed, not run. For access " +
         "controls use run_access_analysis. Read-only.",
-      inputSchema: { instance: instanceParam, table: tableParam, record: recordParam, field: identifier },
+      inputSchema: { instance: readInstanceParam, table: tableParam, record: recordParam, field: identifier },
     },
     async ({ instance, table, record, field }) => {
       try {
@@ -390,6 +391,29 @@ export function registerExplainFieldBehaviorTool(server: McpServer): void {
   );
 }
 
+// Zod drops __proto__ when rebuilding a record. Preserve only its presence for
+// omission accounting, never its value or a prototype setter. Legacy readers still
+// receive the same enumerable keys. The marker cannot originate in JSON.
+const droppedKey = Symbol('omitted field');
+const proposedFields = z.preprocess(input => {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.hasOwn(input, '__proto__')) return input;
+  const copy = { ...input } as Record<string, unknown>;
+  delete copy.__proto__;
+  let index = 0;
+  while (Object.hasOwn(copy, String(index))) index++;
+  const marker = String(index);
+  copy[marker] = droppedKey;
+  return copy;
+}, z.record(z.string().max(100), z.unknown())).transform(fields => {
+  for (const key of Object.keys(fields)) {
+    if (fields[key] === droppedKey) {
+      delete fields[key];
+      Object.defineProperty(fields, droppedKey, { value: true });
+    }
+  }
+  return fields;
+});
+
 export function registerCheckWriteFieldsTool(server: McpServer): void {
   server.registerTool(
     "check_write_fields",
@@ -397,11 +421,25 @@ export function registerCheckWriteFieldsTool(server: McpServer): void {
       annotations: annotationsFor("check_write_fields"),
       title: "Check Write Fields",
       description:
-        "Check field names and values before writing a record. ServiceNow ignores a field that the table does not have, without an error, and " +
-        "stores a condition written as display text ('Active = true'), which then matches nothing. Read-only; writes nothing.",
-      inputSchema: { instance: instanceParam, table: tableParam, fields: z.record(z.string().max(100), z.unknown()).describe("The values to be written, by field name.") },
+        "By default, check a proposed payload for unknown field names and display text in conditions. Read-only; does not validate all values or prove write access. " +
+        "Use explain_field for inherited field definitions and active English choices. Compare stored values, not display labels.\n\n" +
+        "Set evidence: true to check field names against caller-visible definitions instead. Use null placeholders in fields. " +
+        "No values or conditions are checked. Unknown or omitted keys are unresolved, not a pass.",
+      inputSchema: {
+        instance: readInstanceParam, table: tableParam,
+        fields: proposedFields.describe("Proposed values by field name. With evidence: true, use null placeholders (e.g., {\"state\": null}); only keys are checked."),
+        evidence: z.boolean().optional().describe(
+          "Instead check keys only (use null placeholders), returning structuredContent.result and .evidence. " +
+          "No condition or value checks. Unknown or omitted keys are unresolved, not a pass."
+        ),
+      },
     },
-    async ({ instance, table, fields }) => {
+    async ({ instance, table, fields, evidence }) => {
+      if (evidence) {
+        const keys = Object.keys(fields);
+        if (Object.hasOwn(fields, droppedKey)) keys.push('__proto__');
+        return (await import("../common/schema-evidence.js")).diagnose(instance, table, keys);
+      }
       try {
         const r = await withConnectionRetry(instance, (sn) => new FieldBehavior(sn).checkFields(table, fields));
         const lines = [

@@ -57,11 +57,23 @@ describe('discover_table_schema through MCP', () => {
     expect(output).toContain('  state  [State]  integer  default 1 · choices: 1 New, 6 Resolved · from task');
   });
 
-  it('does not present a computed default as a value, and says when a list only suggests', async () => {
-    const output = text(await client.callTool({ name: 'discover_table_schema', arguments: { table: 'incident' } }));
-    expect(output).toContain('  number  [Number]  string(40)  read-only · default (computed) · from task');
-    expect(output).not.toContain('getNextObjNumberPadded');
-    expect(output).toContain('suggestions (any text allowed): 3, use explain_field');
+  it('keeps the default text-only schema, including computed defaults and suggestions', async () => {
+    const result = await client.callTool({ name: 'discover_table_schema', arguments: { table: 'incident' } });
+    expect(result).toEqual({ content: [{ type: 'text', text: [
+      '=== Table Schema ===',
+      'Table: incident',
+      'Label: Incident',
+      'Parent Class: task',
+      'Fields: 4 (1 defined on incident, 3 inherited from task)',
+      '',
+      '=== Fields ===',
+      '  caller_id  [Caller]  reference  -> sys_user · mandatory',
+      '  state  [State]  integer  default 1 · choices: 1 New, 6 Resolved · from task',
+      '  number  [Number]  string(40)  read-only · default (computed) · from task',
+      '  short_description  [Short description]  string(160)  suggestions (any text allowed): 3, use explain_field · from task',
+      '',
+      '=== 4 field(s) discovered ===',
+    ].join('\n') }] });
   });
 
   it('does not call the older reader unless an optional section is asked for', async () => {
@@ -98,15 +110,29 @@ describe('discover_table_schema through MCP', () => {
 
 describe('explain_field through MCP', () => {
   it('finds a column the table inherits, with the table\'s own choice list', async () => {
-    const output = text(await client.callTool({ name: 'explain_field', arguments: { table: 'incident', field: 'state' } }));
+    const result = await client.callTool({ name: 'explain_field', arguments: { table: 'incident', field: 'state' } });
     expect(read).toHaveBeenCalledWith('incident', { inlineChoices: 5000 });
     expect(explainField).toHaveBeenCalledWith('task', 'state');
-    expect(output).toContain('Field: state\nTable: incident\nDefined On: task (inherited)');
-    expect(output).toContain('Default: 1');
-    expect(output).toContain('Comments: The state of the task.');
-    expect(output).toContain("Choice list: incident's own.");
-    expect(output).toContain('  1 = New\n  6 = Resolved');
-    expect(output).toContain('=== 2 choice(s) ===');
+    expect(result).toEqual({ content: [{ type: 'text', text: [
+      '=== Field Explanation ===',
+      'Field: state',
+      'Table: incident',
+      'Defined On: task (inherited)',
+      'Label: State',
+      'Type: integer',
+      'Max Length: 40',
+      'Mandatory: false',
+      'Read Only: false',
+      'Default: 1',
+      'Comments: The state of the task.',
+      "Choice list: incident's own.",
+      '',
+      '=== Available Choices ===',
+      '  1 = New',
+      '  6 = Resolved',
+      '',
+      '=== 2 choice(s) ===',
+    ].join('\n') }] });
   });
 
   it('still answers when the comments cannot be read', async () => {

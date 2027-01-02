@@ -10,6 +10,7 @@ import {
   type RevertPlan,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { changeFailure, changeLines, changeTime, confirmParam, failure, mismatch, refused, tokenOf, versionLine } from "../common/plan-confirm.js";
@@ -33,7 +34,7 @@ export function registerListDeletedRecordsTool(server: McpServer): void {
         "can be restored too. Needs the admin role. An empty list does not prove nothing was deleted; the result says why. Restore one " +
         "with restore_deleted_record. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         table: tableParam.optional().describe("The records' own class (incident, not task)."),
         deleted_by: z.string().max(100).optional().describe("User name of who deleted them."),
         since: sinceParam,
@@ -127,7 +128,7 @@ export function registerFindRecordReferencesTool(server: McpServer): void {
         "sys_id, and with scripts their scripts. Takes up to 45 seconds. PARTIAL in the result means something was not searched: then " +
         '"none found" does not mean none, and you must tell the user so. Read-only.',
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         table: tableParam,
         sys_id: sysIdParam,
         where: z.enum(["data", "configuration"]).default("data").describe("Search data tables or customizations."),
@@ -175,7 +176,7 @@ export function registerListRecordVersionsTool(server: McpServer): void {
         "update set, upgrade or application, and the update sets it is captured in. With compare, shows instead what changed from that " +
         "version to the one in use, line by line for scripts. Version 1 is the newest. Go back to one with revert_record_version. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         table: tableParam,
         sys_id: sysIdParam,
         compare: z.number().int().min(1).max(200).optional().describe("Compare this version number with the version in use."),
@@ -281,7 +282,7 @@ export function registerGetRecordHistoryTool(server: McpServer): void {
         "Who changed what on a record, newest first: field changes from the audit log, also for a deleted record. With journal, its comments " +
         "and work notes instead. Values are raw and times are UTC. An empty result does not prove nothing changed; it says why. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         table: tableParam,
         sys_id: sysIdParam,
         journal: z.boolean().default(false).describe("Return comments and work notes instead of field changes."),

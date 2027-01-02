@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CustomizationInventory, SkippedUpdateReview, type SkippedFinding, type SkippedReview } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { changeFailure, changeLines, changeTime, confirmParam, failure, hostOf, mismatch, refused, tokenOf, versionLine } from "../common/plan-confirm.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
@@ -31,7 +32,7 @@ export function registerListSkippedUpdatesTool(server: McpServer): void {
         "Customized files that upgrades skipped and nobody reviewed yet; or, with finding, one of them with what going back to the installed " +
         "version would change. Decide with decide_skipped_update. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         finding: findingId.optional(),
         include_unchanged: z.boolean().default(false).describe("Also files whose skipped version equals what the instance has."),
         limit: z.number().int().min(1).max(500).default(50).describe("How many to return, 1 to 500."),
@@ -116,7 +117,7 @@ export function registerListCustomizationsTool(server: McpServer): void {
         "application installed; created ones were made on the instance. Says when not every file was read. Narrow it with application, " +
         "since or kind. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         application: z.string().regex(/^[A-Za-z0-9_]{1,40}$/).optional().describe("Only this application: global, a scope name or a sys_id."),
         kind: z.enum(["modified", "created"]).optional(),
         since: z.string().max(30).optional().describe('Only files changed since then: "30d", "48h", or a UTC date "2026-05-01".'),

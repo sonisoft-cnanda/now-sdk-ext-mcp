@@ -3,6 +3,7 @@ import { z } from "zod";
 import { TaskOperations } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 import { hasTool } from "../common/session-tools.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 
 /**
@@ -421,7 +422,7 @@ export function registerFindTaskTool(server: McpServer): void {
         "Use this to look up sys_ids, check current state, or retrieve task details " +
         "before performing actions like assigning or resolving.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         table: z
           .string()
           .describe(

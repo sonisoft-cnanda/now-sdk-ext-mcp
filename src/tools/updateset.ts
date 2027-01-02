@@ -4,6 +4,7 @@ import { UpdateSetManager, WorkingSetManager } from "@sonisoft/now-sdk-ext-core"
 import { setLine, workingSetErrorText, workingSetLine } from "./working-set.js";
 import { withConnectionRetry } from "../common/connection.js";
 import { progressReporter } from "../common/progress.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { MORE_NONE_SEEN, moreFromPage } from "../common/more-line.js";
 
@@ -21,16 +22,7 @@ export function registerGetCurrentUpdateSetTool(server: McpServer): void {
       description:
         "Get the currently active update set for the session.",
       inputSchema: {
-        instance: z
-          .string()
-          .optional()
-          .describe(
-            "The ServiceNow instance auth alias to connect to. " +
-            "Find configured aliases with `get_auth_status` (e.g., " +
-            '"myinstance", "prod", "test"). The user will typically refer to ' +
-            "this by name when saying things like \"on my myinstance instance\". " +
-            "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
-          ),
+        instance: readInstanceParam,
       },
     },
     async ({ instance }) => {
@@ -98,16 +90,7 @@ export function registerListUpdateSetsTool(server: McpServer): void {
       description:
         "List update sets on the instance with optional filtering.",
       inputSchema: {
-        instance: z
-          .string()
-          .optional()
-          .describe(
-            "The ServiceNow instance auth alias to connect to. " +
-            "Find configured aliases with `get_auth_status` (e.g., " +
-            '"myinstance", "prod", "test"). The user will typically refer to ' +
-            "this by name when saying things like \"on my myinstance instance\". " +
-            "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
-          ),
+        instance: readInstanceParam,
         query: z
           .string()
           .optional()
@@ -355,16 +338,7 @@ export function registerInspectUpdateSetTool(server: McpServer): void {
         "Inspect an update set's contents — lists all components grouped by type " +
         "(business rules, script includes, etc.).",
       inputSchema: {
-        instance: z
-          .string()
-          .optional()
-          .describe(
-            "The ServiceNow instance auth alias to connect to. " +
-            "Find configured aliases with `get_auth_status` (e.g., " +
-            '"myinstance", "prod", "test"). The user will typically refer to ' +
-            "this by name when saying things like \"on my myinstance instance\". " +
-            "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
-          ),
+        instance: readInstanceParam,
         sys_id: z
           .string()
           .describe("The sys_id of the update set to inspect."),

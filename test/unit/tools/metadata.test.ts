@@ -193,9 +193,13 @@ describe('choices', () => {
   it('reads a list with its application', async () => {
     choices.getChoices.mockResolvedValue({ table: 'incident', element: 'u_level', language: 'en', column: { table: 'incident', type: 'string', choice: '1', scope: 'global' },
       choiceSet: { sysId: REC, scope: 'global', updateName: 'sys_choice_incident_u_level' }, choices: [choice] })
-    const r = await call('get_choice_list', { table: 'incident', column: 'u_level' })
-    expect(r.text).toContain('List application: global (capture sys_choice_incident_u_level)')
-    expect(r.text).toContain('- high: High (sequence 3)')
+    const result = await client.callTool({ name: 'get_choice_list', arguments: { table: 'incident', column: 'u_level' } })
+    expect(result).toEqual({ content: [{ type: 'text', text: [
+      'Choice list incident.u_level (en): 1 choice(s)',
+      'Column defined on incident; type string; choice mode 1',
+      'List application: global (capture sys_choice_incident_u_level)',
+      '- high: High (sequence 3)',
+    ].join('\n') }] })
     expect(options()).toBeUndefined()
   })
 

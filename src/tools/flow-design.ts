@@ -7,6 +7,7 @@ import {
   type FlowArtifactDefinitionResult,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { instanceParam } from "./working-set.js";
@@ -40,7 +41,7 @@ export function registerGetFlowDefinitionTool(server: McpServer): void {
         "get_flow_execution_details). Nothing is run, published or changed. The type is never inferred: a sys_id of another " +
         "type fails with type_mismatch.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         sys_id: z.string().regex(SYS_ID).describe("The flow's or subflow's sys_hub_flow sys_id, or the action's sys_hub_action_type_definition sys_id."),
         type: z.enum(["flow", "subflow", "action"]).optional().describe("What the sys_id is. Default flow."),
         scope: z.string().regex(SCOPE).optional().describe("The application scope to read it in, when it is not global."),

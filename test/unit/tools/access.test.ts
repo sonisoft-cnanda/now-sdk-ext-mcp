@@ -168,14 +168,28 @@ describe('reading', () => {
     expect(visibility.knowledge).toHaveBeenCalledWith({ article: 'KB1' }, 'abel')
     for (const args of [{}, { item: 'a', article: 'KB1' }]) expect((await call('check_visibility', { user: 'abel', ...args })).isError).toBe(true)
   })
-  it('explains a field, and names that a write would drop', async () => {
+  it('explains a field on the form and for API calls', async () => {
     const state = { onForm: 'yes', onServer: 'no' }
     behavior.explain.mockResolvedValue({ table: 'incident', field: 'x', type: 'string', definedOn: 'task', mandatory: state, readOnly: state, hidden: state, notes: [], clientScripts: [{ sysId: ID, name: 's', table: 'incident', type: 'onLoad' }], effects: [{ source: 'ui_policy', sysId: RULE, name: 'p', property: 'read_only', value: true, applies: 'unknown', reason: 'a script', where: 'form' }] })
     expect((await call('explain_field_behavior', { table: 'incident', record: ID, field: 'x' })).text).toMatch(/mandatory: yes on the form, no for API calls[^]*UI policy "p"[^]*read-only, where: form; UNKNOWN, a script[^]*client script, not run/)
+  })
+  it('rejects unsupported evidence on older Core before opening a connection', async () => {
+    expect(await call('check_write_fields', { table: 't', fields: {}, evidence: true })).toMatchObject({
+      isError: true, structuredContent: undefined, text: expect.stringMatching(/unsupported.*Upgrade/),
+    })
+    expect(connect).not.toHaveBeenCalled()
+  })
+  it('returns text-only write diagnostics, not a tool error for unknown fields', async () => {
     behavior.checkFields.mockResolvedValue({ table: 't', unknown: [{ name: 'condition', suggestions: ['conditions'] }], displayConditions: ['conditions'] })
-    expect((await call('check_write_fields', { table: 't', fields: { condition: 1 } })).text).toMatch(/Did you mean conditions\?[^]*text of a condition/)
+    const result = await client.callTool({ name: 'check_write_fields', arguments: { table: 't', fields: { condition: 1 } } })
+    expect(result).toEqual({ content: [{ type: 'text', text: [
+      'condition: no such field, a write would drop it. Did you mean conditions?',
+      'conditions: this is the text of a condition; write an encoded query.',
+    ].join('\n') }] })
     behavior.checkFields.mockResolvedValue({ table: 't', unknown: [], displayConditions: [] })
-    expect((await call('check_write_fields', { table: 't', fields: {} })).text).toContain('All fields exist')
+    expect(await client.callTool({ name: 'check_write_fields', arguments: { table: 't', fields: {} } })).toEqual({
+      content: [{ type: 'text', text: 'All fields exist on t.' }],
+    })
   })
 })
 

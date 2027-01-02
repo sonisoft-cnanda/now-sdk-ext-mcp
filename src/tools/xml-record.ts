@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { XMLRecordManager } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 
 /**
@@ -39,7 +40,7 @@ export function registerExportRecordXmlTool(server: McpServer): void {
         "- Comparing record definitions across instances\n" +
         "- Generating XML for inclusion in an update set",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         table: z
           .string()
           .describe(

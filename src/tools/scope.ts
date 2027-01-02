@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ScopeManager } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { MORE_NONE_SEEN, moreFromPage } from "../common/more-line.js";
 
@@ -20,16 +21,7 @@ export function registerGetCurrentScopeTool(server: McpServer): void {
       description:
         "Get the currently active application scope on the ServiceNow instance.",
       inputSchema: {
-        instance: z
-          .string()
-          .optional()
-          .describe(
-            "The ServiceNow instance auth alias to connect to. " +
-            "Find configured aliases with `get_auth_status` (e.g., " +
-            '"myinstance", "prod", "test"). The user will typically refer to ' +
-            "this by name when saying things like \"on my myinstance instance\". " +
-            "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
-          ),
+        instance: readInstanceParam,
       },
     },
     async ({ instance }) => {
@@ -194,16 +186,7 @@ export function registerListScopedAppsTool(server: McpServer): void {
       description:
         "List scoped applications (sys_app records) on the instance with optional filtering.",
       inputSchema: {
-        instance: z
-          .string()
-          .optional()
-          .describe(
-            "The ServiceNow instance auth alias to connect to. " +
-            "Find configured aliases with `get_auth_status` (e.g., " +
-            '"myinstance", "prod", "test"). The user will typically refer to ' +
-            "this by name when saying things like \"on my myinstance instance\". " +
-            "If not provided, falls back to the SN_AUTH_ALIAS environment variable."
-          ),
+        instance: readInstanceParam,
         query: z
           .string()
           .optional()

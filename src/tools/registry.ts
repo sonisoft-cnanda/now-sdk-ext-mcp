@@ -17,6 +17,12 @@
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  registerCheckImportRowsTool,
+  registerGetImportSetTool,
+  registerListImportRunsTool,
+  registerListTransformMapsTool,
+} from "./import-set.js";
 
 import {
   registerAddTableColumnTool,
@@ -531,6 +537,11 @@ export const TOOL_REGISTRY: Record<string, ToolRegistrar> = {
   list_update_sets: registerListUpdateSetsTool,
   move_update_set_records: registerMoveUpdateSetRecordsTool,
   set_current_update_set: registerSetCurrentUpdateSetTool,
+  // ---- import sets
+  list_transform_maps: registerListTransformMapsTool,
+  list_import_runs: registerListImportRunsTool,
+  get_import_set: registerGetImportSetTool,
+  check_import_rows: registerCheckImportRowsTool,
   // ---- workflow
   create_workflow: registerCreateWorkflowTool,
   // ---- xml-record

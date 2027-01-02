@@ -380,6 +380,7 @@ Use this for general-purpose data retrieval from any table (incident, sys_user, 
 | `limit` | number | No | `20` | Maximum number of records to return (1-1000). |
 | `display_value` | boolean | No | `false` | When true, returns display values instead of internal values for reference and choice fields. |
 | `offset` | number | No | `0` | Skip this many matching records: the page to read when the query has its own `ORDERBY`. |
+| `coverage` | boolean | No | `false` | Add `structuredContent.coverage` for this window only (`matched`, `partial` or `unknown`). With `after_sys_id`, the total is relative to the cursor. Gaps can overlap; don't add them or infer access rights. |
 | `after_sys_id` | string | No | — | Read the records after this sys_id: the next page, as the previous result names it under `More:`. Records come sorted by `sys_id` unless the query has its own `ORDERBY`; reading after the last sys_id neither repeats nor skips a record when the table changes between calls. Not with an `ORDERBY` or `^NQ` in the query. |
 | `validate` | boolean | No | `true` | Check every field named in `query` and `fields` against the table's columns first, inherited ones included and dot-walks followed. An unknown field is an error naming the column most likely meant, and nothing is queried: the Table API ignores a condition on a field the table does not have and returns unrelated records. |
 
@@ -1195,9 +1196,7 @@ Replace the example sys_id with a flow ID from your instance:
 
 ## explain_field
 
-Get a detailed explanation of a specific field on a ServiceNow table, including type, constraints, help text, and available choice values. Use this to understand what a field does, what values it accepts, and how it is configured before reading or writing data.
-
-> **Note:** Only fields defined directly on the specified table are returned. Inherited fields (e.g., `priority` on `incident`, which is defined on `task`) require querying the parent table.
+Explain a field's type, constraints, default and active English choices. Ask for inherited fields on the table you use: `incident.state` is defined on `task`, but `incident` has its own choices. Dictionary overrides apply. A definition does not establish write access.
 
 ### Parameters
 
@@ -1206,6 +1205,7 @@ Get a detailed explanation of a specific field on a ServiceNow table, including 
 | `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. If omitted, falls back to the `SN_AUTH_ALIAS` environment variable. |
 | `table` | string | **Yes** | — | Table name containing the field (e.g., `"incident"`, `"sys_user"`). |
 | `field` | string | **Yes** | — | Field element name to explain (e.g., `"state"`, `"priority"`, `"assigned_to"`). |
+| `evidence` | boolean | No | `false` | Instead trace the active definition, origin and setting sources visible to the caller in `structuredContent.result` and `structuredContent.evidence`. Check for unknowns and omissions. Excludes labels, choices, comments and default contents. |
 
 ### Example Usage
 
@@ -3709,6 +3709,19 @@ No changes were made. Set confirm=true to execute the update.
 
 `decide_preview_problem` and `commit_update_sets` change nothing without `confirm`: they return a plan and the value to confirm it with, which names exactly that plan and instance. `load_update_set_xml`, `retrieve_update_set`, `preview_update_set`, `commit_update_sets` and `recapture_record` are followed for 45 seconds. An operation that takes longer carries on; the result says that its outcome is unknown, and `list_retrieved_update_sets` shows the state.
 
+## Import sets
+
+These reads take an optional `instance` alias. None inserts rows or runs a transform.
+
+| Tool | Does | Needs |
+|------|------|-------|
+| `list_transform_maps` | Find maps, including inactive ones, by `target`: staging table (takes precedence), exact map name or map sys_id. Includes field mappings, coalesce flags and script events, not script bodies. | read |
+| `list_import_runs` | Newest visible runs and counts, without error messages. `target` is an import set number, exact data source name or either sys_id. `limit` 1–100, default 10. | read |
+| `get_import_set` | Pass the run's `setNumber` or the set's sys_id as `numberOrSysId`, not the run ID. Returns the set, row statuses and target and error references, not staging values. `rowLimit` 1–100, default 50. | read |
+| `check_import_rows` | Match headers in `rows` (1–500 objects) to a staging `table` extending `sys_import_set_row` and list active maps. Use field names or unique labels with null placeholders, e.g. `[{"u_name":null}]`. Values are not validated, sent to ServiceNow or echoed. | read |
+
+After an import timeout, compare `list_import_runs` with a unique staging marker and target values via `query_table`. Don't retry on missing or conflicting evidence.
+
 ## Access
 
 | Tool | Does | Needs |
@@ -3724,7 +3737,7 @@ No changes were made. Set confirm=true to execute the update.
 | `check_user_sign_in` | What on the account of a `user` blocks a sign-in, and recent failed ones. | read |
 | `check_visibility` | Whether a `user` sees an `item`, `article` or `knowledge_base`, and which user criteria decide. | execute, admin role |
 | `explain_field_behavior` | Why a `field` is mandatory, read-only or hidden on a `record`. | read |
-| `check_write_fields` | Whether all `fields` exist on a `table`; a write drops unknown ones without an error. | read |
+| `check_write_fields` | Check proposed `fields` on a `table` for unknown names and display text in conditions. With `evidence: true`, pass `fields: {"state": null}` to check only keys against caller-visible definitions, not values or conditions. Unknown or omitted keys in `structuredContent.result` and `structuredContent.evidence` are unresolved. Neither mode proves write access. | read |
 | `change_role` | `grant` or `revoke` a `role` for `users`, `groups` or `in_roles` (requires `update_set`). Returns a plan without `confirm`. | write, `user_admin` or admin role |
 | `unlock_user` | Unlock a `user`. Returns the state of the account without `confirm`. | write, `user_admin` or admin role |
 
