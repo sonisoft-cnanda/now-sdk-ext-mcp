@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { FixScriptRunner, ScriptRollbackManager, type FixScriptPlan, type ScriptRollbackPlan, type ServiceNowInstance } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, dataBlock, text } from "../common/tool-text.js";
 import { scriptOutcome, scriptStopResult, timeoutParam } from "../common/script-run-text.js";
@@ -42,7 +43,7 @@ export function registerPreviewScriptRollbackTool(server: McpServer): void {
         "What undoing a background script run would revert: the recorded inserts, updates and deletes by table, who ran it and the " +
         "script. Only for a run made with record_for_rollback (or a fix script with that flag) that wrote something and was not " +
         "rolled back yet. Read-only. Undo it with rollback_script_execution.",
-      inputSchema: { instance: instanceParam, execution_id: executionParam },
+      inputSchema: { instance: readInstanceParam, execution_id: executionParam },
     },
     async ({ instance, execution_id }) => {
       try {

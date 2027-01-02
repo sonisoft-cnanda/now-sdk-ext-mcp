@@ -14,6 +14,7 @@ import {
   type FlowDebugValue,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { moreFromPage } from "../common/more-line.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
@@ -397,7 +398,7 @@ export function registerDebugFlowInspectTool(server: McpServer): void {
         "Show a debug run without moving it: where it is (default), every step's runtime inputs and outputs (steps), where " +
         "it can stop (locations), or its breakpoints. Values are the run's real data; long ones are cut unless full.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         context_id: contextParam,
         view: z.enum(["snapshot", "steps", "locations", "breakpoints"]).optional().describe("Default snapshot."),
         step: z.number().int().min(1).optional().describe("With view steps only: just this step's inputs and outputs."),
@@ -519,7 +520,7 @@ export function registerListFlowDebugSessionsTool(server: McpServer): void {
         "List debug runs still open on the instance (paused, waiting or running), newest first. A run left paused holds a " +
         "flow context open: find it here and end it with debug_flow_cancel.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         created_by: z.string().regex(/^[a-z0-9_.@+-]{1,100}$/i, "a user name").optional().describe("Only runs started by this user name."),
         limit: z.number().int().min(1).max(500).optional().describe("At most this many. Default 50."),
       },

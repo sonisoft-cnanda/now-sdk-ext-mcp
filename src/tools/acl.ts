@@ -16,6 +16,7 @@ import {
   type MetadataScopeRef,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry, type ConnectionOptions } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 
 /**
@@ -255,7 +256,7 @@ export function registerListAclsTool(server: McpServer): void {
         "table returns the table's own ACLs: `table`, `table.*` and `table.<field>` (not the parent tables'; list those too). " +
         "Roles on one ACL are alternatives; snc_internal among them lets every internal user pass.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         table: z.string().regex(IDENT).optional().describe("ACLs of this table: the table, table.* and table.<field>."),
         name: z.string().optional().describe("Exact ACL name, e.g. incident.short_description or a UI page name."),
         scope: z.string().regex(IDENT).optional().describe('Only this application\'s ACLs: a scope name, or "global".'),
@@ -310,7 +311,7 @@ export function registerGetAclTool(server: McpServer): void {
       title: "Get ACL",
       description: "Read one access control with its roles, condition and script.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         sys_id: sysIdParam("The ACL's sys_id."),
         elevate: z
           .boolean()
@@ -339,7 +340,7 @@ export function registerGetRoleElevationTool(server: McpServer): void {
         "The elevated privilege roles (e.g. security_admin) this user may elevate to, as the Elevate Role dialog offers them. " +
         "With elevate, also elevates a session to security_admin and proves it holds. Elevating changes no instance data.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         elevate: z
           .boolean()
           .optional()

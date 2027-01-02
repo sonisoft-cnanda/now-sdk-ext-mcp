@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ActionDesigner, isPolicyRefusal, maskSensitiveOutputs, validateActionDefinition, type ActionDefinition, type ActionSaveResult } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
 import { jsonBlock } from "../common/structured-redaction.js";
@@ -57,7 +58,7 @@ export function registerListFlowActionStepTypesTool(server: McpServer): void {
         "List the step types a custom action's steps are built from (Script, Create Record, REST, ...), live from the instance " +
         "for a scope. summary (default) gives each type's name and id; full gives the complete schemas to copy a step_type from. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         scope: scopeParam,
         view: z.enum(["summary", "full"]).optional().describe("Default summary."),
       },
@@ -90,7 +91,7 @@ export function registerGetFlowActionDefinitionTool(server: McpServer): void {
         "change it and pass it back whole. Credential-like values (inputs or keys named like password, token, secret) are " +
         "replaced with \"[redacted]\": the result says so, and such a document must have them filled in before it is passed " +
         "back. Read-only. get_flow_definition with type action gives a summary instead.",
-      inputSchema: { instance: instanceParam, sys_id: actionParam, scope: scopeParam.optional() },
+      inputSchema: { instance: readInstanceParam, sys_id: actionParam, scope: scopeParam.optional() },
     },
     async ({ instance, sys_id, scope }) => {
       try {

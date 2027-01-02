@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ClusterTransactionManager, isPolicyRefusal } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { moreFromPage } from "../common/more-line.js";
 import { clean, cleanMessage, dataBlock, text } from "../common/tool-text.js";
@@ -48,7 +49,7 @@ export function registerListTransactionsTool(server: McpServer): void {
         "type, state and URL (query values removed). For finding a stuck or runaway request. The nodes are asked to report " +
         "and polled, so this can take some seconds.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         query: z
           .string()
           .max(1000)

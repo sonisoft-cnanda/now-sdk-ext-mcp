@@ -8,6 +8,7 @@ import {
   type FlowLogResult,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { moreFromPage } from "../common/more-line.js";
 
@@ -306,7 +307,7 @@ export function registerGetFlowContextStatusTool(server: McpServer): void {
         "Typical pattern: execute in background -> poll this tool every few seconds -> " +
         "once COMPLETE, call get_flow_outputs. If ERROR, call get_flow_error.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         context_id: z
           .string()
           .describe(
@@ -374,7 +375,7 @@ export function registerGetFlowOutputsTool(server: McpServer): void {
         "context ID. Only call this after get_flow_context_status shows COMPLETE.\n\n" +
         "Returns the output name-value pairs defined by the flow/subflow/action.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         context_id: z
           .string()
           .describe(
@@ -445,7 +446,7 @@ export function registerGetFlowErrorTool(server: McpServer): void {
         "Returns the flow's error message which can be used to diagnose and fix " +
         "issues in the flow definition.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         context_id: z
           .string()
           .describe(
@@ -1056,7 +1057,7 @@ export function registerGetFlowExecutionDetailsTool(server: McpServer): void {
         "Typical workflow:\n" +
         "  test → get_flow_execution_details → diagnose → modify flow → test again",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         context_id: z
           .string()
           .describe(
@@ -1150,7 +1151,7 @@ export function registerGetFlowLogsTool(server: McpServer): void {
         "reporting level is set to NONE. Errors and warnings are always logged regardless " +
         "of the reporting level setting.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         context_id: z
           .string()
           .describe(

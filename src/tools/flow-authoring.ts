@@ -26,6 +26,7 @@ import {
   type FlowVersionRecord,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, dataBlock, fenceData, text } from "../common/tool-text.js";
 import { jsonBlock, redactStructured } from "../common/structured-redaction.js";
@@ -207,7 +208,7 @@ export function registerPlanFlowUpdateTool(server: McpServer): void {
         `Preview what update_flow would change on a flow: the change list (before and after), the steps and values a whole ` +
         `manifest leaves out (kept, never deleted), and warnings. Nothing is locked or written. ${updateDescriptionCommon}`,
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         flow: flowParam,
         manifest: manifestParam,
         allow_published: z.boolean().optional().describe("Plan an edit of a published or active flow's working definition. Default false."),
@@ -334,7 +335,7 @@ export function registerExportFlowTool(server: McpServer): void {
         "Check unsupported constructs and warnings. Values of password-typed, credential-named or untyped fields come back as " +
         "[redacted] and are listed: replace or omit them before reuse. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         flow: flowParam,
         for_create: z
           .boolean()
@@ -488,7 +489,7 @@ export function registerGetFlowHealthTool(server: McpServer): void {
         "trigger with a table, and a trigger condition that is not empty (an empty one never fires). Also returns the stored " +
         "trigger (type, table, condition, and the names of its other inputs: their values are withheld, since the stored row has " +
         "no field types to tell a password by). Read-only. For one record, explain_flow_run says why it did or did not run.",
-      inputSchema: { instance: instanceParam, flow: flowParam },
+      inputSchema: { instance: readInstanceParam, flow: flowParam },
     },
     async ({ instance, flow }) => {
       try {
@@ -524,7 +525,7 @@ export function registerCheckFlowPublishReadinessTool(server: McpServer): void {
         "Can this instance publish flows at all? Checks that the flow activation REST API and its activate_flows operation " +
         "exist (a missing one makes a deploy report success while every flow stays inert); the ServiceNow IDE plugin rows are " +
         "informational. Read-only.",
-      inputSchema: { instance: instanceParam },
+      inputSchema: { instance: readInstanceParam },
     },
     async ({ instance }) => {
       try {
@@ -550,7 +551,7 @@ export function registerExplainFlowRunTool(server: McpServer): void {
         "exist for the record. Verdict: eligible_now, would_not_run or undetermined, with reasons and what the evidence cannot " +
         "prove. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         flow: flowParam,
         record_table: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,159}$/, "a table name").describe("The record's table, e.g. incident."),
         record: z
@@ -607,7 +608,7 @@ export function registerListFlowExecutionsTool(server: McpServer): void {
         "List flow runs (sys_flow_context), newest first: of one flow, for one source record, or only unfinished ones. Then " +
         "get_flow_execution_report on a run says which step failed. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         flow: flowParam.optional(),
         source_record: z.string().regex(SYS_ID).optional().describe("Only runs triggered by this record (its sys_id)."),
         active_only: z.boolean().optional().describe("Only unfinished runs (queued, in progress, waiting, paused). Default false."),
@@ -649,7 +650,7 @@ export function registerGetFlowExecutionReportTool(server: McpServer): void {
         "Report one flow run: state and age, whether it ran the definition's latest snapshot, what step data its reporting level " +
         "kept (raise it with set_flow_settings), and the failed steps joined to their action and step. Read-only. " +
         "get_flow_execution_details and get_flow_logs show the raw step records and logs.",
-      inputSchema: { instance: instanceParam, context_id: z.string().regex(SYS_ID).describe("The run's sys_flow_context sys_id.") },
+      inputSchema: { instance: readInstanceParam, context_id: z.string().regex(SYS_ID).describe("The run's sys_flow_context sys_id.") },
     },
     async ({ instance, context_id }) => {
       try {
@@ -802,7 +803,7 @@ export function registerGetFlowSettingsTool(server: McpServer): void {
       description:
         "Read a flow's, subflow's or action's execution settings: its reporting level (OFF, BASIC, FULL, TRACE: what a run " +
         "keeps) and logging level. Empty means the instance-wide default applies. Read-only.",
-      inputSchema: { instance: instanceParam, sys_id: settingsSysIdParam, kind: kindParam },
+      inputSchema: { instance: readInstanceParam, sys_id: settingsSysIdParam, kind: kindParam },
     },
     async ({ instance, sys_id, kind }) => {
       try {
@@ -985,7 +986,7 @@ export function registerGetFlowEditLockStatusTool(server: McpServer): void {
       description:
         "Who holds Flow Designer's edit lock (safe edit) on a flow: nobody, you (an open Flow Designer tab, or a session left " +
         "behind), or another user. update_flow refuses while any session exists. Read-only.",
-      inputSchema: { instance: instanceParam, flow: flowParam },
+      inputSchema: { instance: readInstanceParam, flow: flowParam },
     },
     async ({ instance, flow }) => {
       try {

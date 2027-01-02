@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { KnowledgeManager, isPolicyRefusal, type KnowledgeLifecycleAction, type KnowledgeLifecyclePreview, type KnowledgeLifecycleResult } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { clean, cleanMessage, text as textResult } from "../common/tool-text.js";
 import { moreFromPage, nextPage } from "../common/more-line.js";
@@ -30,7 +31,7 @@ export function registerListKnowledgeBasesTool(server: McpServer): void {
         "from the kb_knowledge_base table with optional filtering by active status and " +
         "encoded query. Use this to discover available KBs before browsing articles or categories.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         query: z
           .string()
           .optional()
@@ -109,7 +110,7 @@ export function registerGetKnowledgeBaseTool(server: McpServer): void {
         "of articles and categories. Use this to understand the scope of a KB before " +
         "browsing its contents.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         sys_id: z.string().describe("The sys_id of the knowledge base."),
       },
     },
@@ -157,7 +158,7 @@ export function registerListKbCategoriesTool(server: McpServer): void {
         "base, parent category, active status, or encoded query. Use this to understand " +
         "a KB's taxonomy before creating or categorizing articles.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         knowledge_base_sys_id: z
           .string()
           .optional()
@@ -293,7 +294,7 @@ export function registerListKbArticlesTool(server: McpServer): void {
         "workflow state (draft/published/retired), text search on title, or encoded query.\n\n" +
         "Use get_kb_article to retrieve the full article body content.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         knowledge_base_sys_id: z
           .string()
           .optional()
@@ -375,7 +376,7 @@ export function registerGetKbArticleTool(server: McpServer): void {
         "Get the full content of a knowledge article by sys_id, including the HTML body text. " +
         "Use this when you need to read, review, or extract content from an article.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         sys_id: z.string().describe("The sys_id of the knowledge article."),
       },
     },

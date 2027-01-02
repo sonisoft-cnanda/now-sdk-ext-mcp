@@ -135,6 +135,13 @@ const ACL_TOOLS = [
     "remove_acl_role",
 ];
 
+const IMPORT_READ_TOOLS = [
+    "list_transform_maps",
+    "list_import_runs",
+    "get_import_set",
+    "check_import_rows",
+];
+
 export const TOOL_PACKAGES: Record<string, ToolPackage> = {
     full: {
         description: "Every tool. The default when MCP_TOOL_PACKAGE is unset.",
@@ -218,6 +225,7 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "export_record_xml",
             "import_records_xml",
             ...ACL_TOOLS,
+            ...IMPORT_READ_TOOLS,
             ...METADATA_TOOLS,
             // Checking a change in the browser (Playwright) starts from a session.
             "create_browser_session",
@@ -299,6 +307,7 @@ export const TOOL_PACKAGES: Record<string, ToolPackage> = {
             "list_transactions",
             "kill_transaction",
             ...ACL_TOOLS,
+            ...IMPORT_READ_TOOLS,
             ...ACCESS_READ_TOOLS,
             // Who may see and do what is an administrator's decision, so only this package has it.
             "check_access",

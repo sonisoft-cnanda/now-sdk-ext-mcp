@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CatalogManager } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { moreFromPage, nextPage } from "../common/more-line.js";
 
@@ -30,7 +31,7 @@ export function registerListCatalogItemsTool(server: McpServer): void {
         "Use this to browse or search for available catalog offerings before getting " +
         "item details or submitting a request.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         text_search: z
           .string()
           .optional()
@@ -112,7 +113,7 @@ export function registerGetCatalogItemTool(server: McpServer): void {
         "and what information is needed before submitting a request.\n\n" +
         "Set include_variables to true (default) to also retrieve the item's form fields.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         sys_id: z.string().describe("The sys_id of the catalog item."),
         include_variables: z
           .boolean()
@@ -177,7 +178,7 @@ export function registerListCatalogCategoriesTool(server: McpServer): void {
         "category, catalog, active status, or title. Use this to browse the catalog's " +
         "organizational structure.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         parent_sys_id: z
           .string()
           .optional()
@@ -254,7 +255,7 @@ export function registerGetCatalogCategoryTool(server: McpServer): void {
         "Get details of a specific service catalog category by sys_id, including the " +
         "count of items in that category.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         sys_id: z.string().describe("The sys_id of the catalog category."),
       },
     },
@@ -306,7 +307,7 @@ export function registerListCatalogItemVariablesTool(server: McpServer): void {
         "Variable types include: Single Line Text, Multi Line Text, Select Box, Reference, " +
         "CheckBox, Date, Yes/No, and more.",
       inputSchema: {
-        instance: z.string().optional().describe(INSTANCE_DESC),
+        instance: readInstanceParam,
         catalog_item_sys_id: z
           .string()
           .describe("The sys_id of the catalog item to list variables for."),

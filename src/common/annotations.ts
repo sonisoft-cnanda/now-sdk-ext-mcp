@@ -438,6 +438,12 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
     add_acl_role: CREATE,
     remove_acl_role: OVERWRITE_ONCE,
 
+    // ---- import sets
+    list_transform_maps: READ,
+    list_import_runs: READ,
+    get_import_set: READ,
+    check_import_rows: READ,
+
     // ---- update sets
     get_current_update_set: READ,
     list_update_sets: READ,

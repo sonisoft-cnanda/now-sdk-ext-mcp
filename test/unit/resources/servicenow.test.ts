@@ -262,8 +262,8 @@ describe('servicenow:// resources', () => {
       // The resource is attached as context, so it stays cheap; and it must not stop at the table's own columns.
       mockSchemaRead.mockResolvedValue({
         ancestors: [{ label: 'Task', name: 'task', sysId: 'b'.repeat(32) }],
-        columns: [{ active: true, definedOn: 'task', inherited: true, label: 'State', mandatory: false, maxLength: 40, name: 'state', readOnly: false, system: false, type: 'integer' }],
-        counts: { byTable: [], mandatory: 0, reference: 0, system: 0, total: 1, withChoices: 0 },
+        columns: [{ active: true, definedOn: 'task', inherited: true, label: 'State', mandatory: false, maxLength: 40, name: 'state', readOnly: false, system: false, type: 'integer', choices: { count: 2, kind: 'dropdown', table: 'incident', allowsNone: true } }],
+        counts: { byTable: [], mandatory: 0, reference: 0, system: 0, total: 1, withChoices: 1 },
         status: 'complete', table: { label: 'Incident', name: 'incident', sysId: 'a'.repeat(32) }, warnings: [],
       })
       mockRetry.mockImplementation(async (_alias: unknown, operation: (instance: object) => Promise<unknown>) => operation({}))
@@ -273,7 +273,15 @@ describe('servicenow:// resources', () => {
 
       expect(mockSchemaRead).toHaveBeenCalledWith('incident', { inlineChoices: 0 })
       const document = JSON.parse((result.contents[0] as { text: string }).text)
-      expect(document).toMatchObject({ table: 'incident', superClass: 'task', fields: [{ name: 'state', internalType: 'integer', definedOn: 'task', inherited: true }] })
+      expect(document).toEqual({
+        table: 'incident', label: 'Incident', superClass: 'task', status: 'complete', warnings: [],
+        counts: { byTable: [], mandatory: 0, reference: 0, system: 0, total: 1, withChoices: 1 },
+        fields: [{
+          name: 'state', label: 'State', internalType: 'integer', definedOn: 'task', inherited: true,
+          maxLength: 40, mandatory: false, readOnly: false,
+          choices: { count: 2, kind: 'dropdown', table: 'incident', allowsNone: true },
+        }],
+      })
     })
   })
 })

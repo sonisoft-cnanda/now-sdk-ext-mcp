@@ -27,6 +27,7 @@ jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   checkQueryFields: realCore.checkQueryFields,
   inStableOrder: realCore.inStableOrder,
   pageOf: realCore.pageOf,
+  recordWindowCoverage: realCore.recordWindowCoverage,
   pagesBySysId: realCore.pagesBySysId,
   queryAfter: realCore.queryAfter,
   fieldList: realCore.fieldList,
@@ -91,6 +92,35 @@ describe('query_table tool', () => {
       const tool = tools.find((t) => t.name === 'query_table')!
       expect(tool.inputSchema.required).toContain('table')
       expect(tool.inputSchema.required).not.toContain('instance')
+    })
+  })
+
+  describe('current window coverage', () => {
+    it('advertises optional coverage and keeps cursor text identical', async () => {
+      const tool = (await client.listTools()).tools.find(t => t.name === 'query_table')!
+      expect(tool.inputSchema.properties?.coverage).toMatchObject({type: 'boolean'})
+      expect(tool.inputSchema.required).not.toContain('coverage')
+      const args = {table: 'incident', limit: 2, after_sys_id: 'a'.repeat(32)}
+      mockGet.mockResolvedValue({status: 200, headers: {'x-total-count': '3'}, bodyObject: {result: [{sys_id: 'b'.repeat(32)}]}})
+      const plain = await client.callTool({name: 'query_table', arguments: args})
+      const detailed = await client.callTool({name: 'query_table', arguments: {...args, coverage: true}})
+      expect(plain.structuredContent).toBeUndefined()
+      expect(detailed.content).toEqual(plain.content)
+      expect(detailed.structuredContent).toEqual({coverage: {state: 'partial', expectedInWindow: 2, returned: 1, unreturned: 1}})
+      expect(mockGet).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not carry previous gaps forward or infer a missing total', async () => {
+      const args = {table: 'incident', coverage: true, limit: 2, offset: 2}
+      for (const [headers, expected] of [
+        [{'x-total-count': '3'}, {state: 'partial', expectedInWindow: 1, returned: 0, unreturned: 1}],
+        [{'x-total-count': '2'}, {state: 'matched', expectedInWindow: 0, returned: 0, unreturned: 0}],
+        [{}, {state: 'unknown'}],
+      ] as const) {
+        mockGet.mockResolvedValue({status: 200, headers, bodyObject: {result: []}})
+        const result = await client.callTool({name: 'query_table', arguments: args})
+        expect(result.structuredContent).toEqual({coverage: expected})
+      }
     })
   })
 

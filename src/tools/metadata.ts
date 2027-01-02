@@ -15,6 +15,7 @@ import {
   type StoreCustomizationOptions,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { instanceParam } from "./working-set.js";
 import { clean, cleanMessage, text } from "../common/tool-text.js";
@@ -562,8 +563,8 @@ export function registerGetChoiceListTool(server: McpServer): void {
     {
       annotations: annotationsFor("get_choice_list"),
       title: "Get Choice List",
-      description: "Read a column's choice list in one language, with the list's application (the one to write it in) and capture name.",
-      inputSchema: choiceParams,
+      description: "Compare stored choice values with display labels in one language. Check inactive and dependent choices before proposing a value. Includes the list application and capture name. Only the first 500 choices are shown; a truncated list cannot rule out a value.",
+      inputSchema: { ...choiceParams, instance: readInstanceParam },
     },
     async ({ instance, table, column, language }) => {
       try {
@@ -697,7 +698,7 @@ export function registerGetFormLayoutTool(server: McpServer): void {
       description:
         "Read one form section's layout (sys_ui_section) in order: field names, .begin_split / .split / .end_split, and " +
         ".formatter.<sys_id>. Find sections with query_table on sys_ui_section (name = table, view).",
-      inputSchema: { instance: instanceParam, section: z.string().regex(SYS_ID).describe("The sys_ui_section sys_id.") },
+      inputSchema: { instance: readInstanceParam, section: z.string().regex(SYS_ID).describe("The sys_ui_section sys_id.") },
     },
     async ({ instance, section }) => {
       try {
@@ -772,7 +773,7 @@ export function registerGetListLayoutTool(server: McpServer): void {
       title: "Get List Layout",
       description: "Read a table's list columns (sys_ui_list) for a view, in order; dot-walked columns as field.field.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         table: z.string().regex(IDENT).describe("The table."),
         view: z.string().regex(IDENT).optional().describe("The view; the Default view when omitted."),
       },

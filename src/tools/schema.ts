@@ -228,13 +228,19 @@ export function registerExplainFieldTool(server: McpServer): void {
       annotations: annotationsFor("explain_field"),
       title: "Explain Field",
       description:
-        "One column of a table in full: label, type, length, mandatory, read-only, default, the table a " +
+        "Explain one column. By default, returns its label, type, length, mandatory, read-only, default, the table a " +
         "reference points to, the table that defines the column, and its choice values in list order.\n\n" +
         "Works for a column the table inherits: state on incident is defined on task, and asking for " +
         "incident.state returns it with the choice list incident has of its own. Dictionary overrides on " +
         "the table are applied. Choices are the active ones in English.\n\n" +
-        "Use this to learn what values a field accepts before reading or writing data.",
+        "Set evidence: true to trace the active definition, origin and setting sources visible to the caller instead. " +
+        "Check for unknowns and omissions. This mode excludes labels, choices, comments and default contents.\n\n" +
+        "For an inherited field, distinguish the defining table from any override. This definition does not establish write access.",
       inputSchema: {
+        evidence: z.boolean().optional().describe(
+          "Instead return active definition, origin and setting sources in structuredContent.result and .evidence. " +
+          "Caller-visible only; inspect unknowns and omissions. No labels, choices, comments or default contents."
+        ),
         instance: z
           .string()
           .optional()
@@ -257,7 +263,8 @@ export function registerExplainFieldTool(server: McpServer): void {
           ),
       },
     },
-    async ({ instance, table, field }) => {
+    async ({ instance, table, field, evidence }) => {
+      if (evidence) return (await import("../common/schema-evidence.js")).diagnose(instance, table, field);
       try {
         const found = await withConnectionRetry(
           instance,

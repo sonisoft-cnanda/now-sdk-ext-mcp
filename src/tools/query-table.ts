@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import * as core from "@sonisoft/now-sdk-ext-core";
 import { checkQueryFields, fieldList, inStableOrder, isPolicyRefusal, pageOf, pagesBySysId, queryAfter, queryFieldReader, TableAPIRequest } from "@sonisoft/now-sdk-ext-core";
 import {
   withConnectionRetry,
@@ -122,6 +123,10 @@ export function registerQueryTableTool(server: McpServer): void {
             "reference and choice fields. For example, assignment_group returns " +
             "the group name instead of the sys_id."
           ),
+        coverage: z.boolean().optional().describe(
+          "Set true for structuredContent.coverage: matched, partial or unknown counts for this window only. " +
+          "After a cursor the total is relative to it. Gaps can overlap; do not sum them or infer access rights."
+        ),
         validate: z
           .boolean()
           .default(true)
@@ -131,8 +136,13 @@ export function registerQueryTableTool(server: McpServer): void {
           ),
       },
     },
-    async ({ instance, table, query, fields, limit, offset, after_sys_id, display_value, validate }) => {
+    async ({ instance, table, query, fields, limit, offset, after_sys_id, display_value, validate, coverage }) => {
       try {
+        // Older Core installations must still load and serve ordinary queries.
+        const { recordWindowCoverage } = core as { recordWindowCoverage?: (page: ReturnType<typeof pageOf>) => object };
+        if (coverage && typeof recordWindowCoverage !== 'function') {
+          throw new Error('coverage requires Core with recordWindowCoverage. Upgrade Core or omit coverage.');
+        }
         // The cursor reads in sys_id order, which the caller's own order or ^NQ would break.
         if (after_sys_id && !pagesBySysId(query ?? "")) {
           return {
@@ -266,6 +276,7 @@ export function registerQueryTableTool(server: McpServer): void {
         lines.push(`=== ${records.length} record(s) returned ===`);
 
         return {
+          ...(coverage && recordWindowCoverage ? { structuredContent: { coverage: recordWindowCoverage(page) } } : {}),
           content: [
             {
               type: "text" as const,

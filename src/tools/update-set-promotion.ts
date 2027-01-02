@@ -13,6 +13,7 @@ import {
   type RetrievedUpdateSet,
 } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
+import { readInstanceParam } from "../common/instance-param.js";
 import { annotationsFor } from "../common/annotations.js";
 import { changeFailure, changeTime, confirmParam, failure, hostOf, mismatch, refused, tokenOf, within } from "../common/plan-confirm.js";
 import { progressReporter, type ToolExtra } from "../common/progress.js";
@@ -51,7 +52,7 @@ export function registerListRetrievedUpdateSetsTool(server: McpServer): void {
         "and what a commit of it would apply. Also how to learn how a preview or commit ended that was still running. With sources, lists " +
         "instead the instances that this one can retrieve from. Read-only.",
       inputSchema: {
-        instance: instanceParam,
+        instance: readInstanceParam,
         set: setParam.optional(),
         state: z.enum(["loaded", "previewed", "committed"]).optional().describe("Only sets in this state."),
         sources: z.boolean().default(false).describe("List the update set sources instead."),
@@ -213,7 +214,7 @@ export function registerListPreviewProblemsTool(server: McpServer): void {
       annotations: annotationsFor("list_preview_problems"),
       title: "List Preview Problems",
       description: "The preview problems of a Retrieved Update Set, with the decision made about each. Read-only.",
-      inputSchema: { instance: instanceParam, set: setParam, undecided_only: z.boolean().default(false).describe("Only problems that still need a decision.") },
+      inputSchema: { instance: readInstanceParam, set: setParam, undecided_only: z.boolean().default(false).describe("Only problems that still need a decision.") },
     },
     async ({ instance, set, undecided_only }) => {
       try {
